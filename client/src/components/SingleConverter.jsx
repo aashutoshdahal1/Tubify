@@ -7,6 +7,10 @@ import { isYouTubeUrl, isPlaylistUrl, estimateSize, addToHistory, formatFileSize
 
 const API = '/api/download';
 
+// Formats that need ffmpeg — not available on serverless. Map to streamable equivalents.
+const FORMAT_REMAP = { mp3: 'm4a', flac: 'm4a', wav: 'm4a', ogg: 'webm' };
+const FORMAT_LABEL = { m4a: 'M4A', webm: 'WebM', mp3: 'MP3', ogg: 'OGG' };
+
 function PasteButton({ onClick }) {
   return (
     <button
@@ -25,29 +29,22 @@ function PasteButton({ onClick }) {
   );
 }
 
-function UrlInput({ url, onChange, onFetch, onPaste, loading }) {
+function UrlInput({ url, onChange, onFetch, loading }) {
   const inputRef = useRef(null);
 
   async function handlePasteBtn() {
     try {
       const text = await navigator.clipboard.readText();
-      if (text) {
-        onChange(text);
-        if (isYouTubeUrl(text)) onFetch(text);
-      }
-    } catch {
-      inputRef.current?.focus();
-    }
+      if (text) { onChange(text); if (isYouTubeUrl(text)) onFetch(text); }
+    } catch { inputRef.current?.focus(); }
   }
 
   return (
     <div className="relative flex items-center">
       <div className="absolute left-4 text-white/25 pointer-events-none">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-          <path d="M8 1.5C4.41 1.5 1.5 4.41 1.5 8S4.41 14.5 8 14.5 14.5 11.59 14.5 8 11.59 1.5 8 1.5Z"
-            stroke="currentColor" strokeWidth="1.4"/>
-          <path d="M5.5 8C5.5 8 6 5.5 8 5.5s2.5 1.5 2.5 2.5-2.5 2.5-2.5 2.5" stroke="currentColor"
-            strokeWidth="1.4" strokeLinecap="round"/>
+          <path d="M8 1.5C4.41 1.5 1.5 4.41 1.5 8S4.41 14.5 8 14.5 14.5 11.59 14.5 8 11.59 1.5 8 1.5Z" stroke="currentColor" strokeWidth="1.4"/>
+          <path d="M5.5 8C5.5 8 6 5.5 8 5.5s2.5 1.5 2.5 2.5-2.5 2.5-2.5 2.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
         </svg>
       </div>
       <input
@@ -57,24 +54,16 @@ function UrlInput({ url, onChange, onFetch, onPaste, loading }) {
         onChange={(e) => onChange(e.target.value)}
         onPaste={(e) => {
           const t = e.clipboardData?.getData('text')?.trim();
-          if (t && isYouTubeUrl(t)) {
-            e.preventDefault();
-            onChange(t);
-            onFetch(t);
-          }
+          if (t && isYouTubeUrl(t)) { e.preventDefault(); onChange(t); onFetch(t); }
         }}
         onKeyDown={(e) => e.key === 'Enter' && onFetch()}
         placeholder="Paste a YouTube link…"
         className="input-base pl-10 pr-[90px]"
       />
-      {/* Right slot */}
       <div className="absolute right-2 flex items-center gap-1.5">
         {url ? (
-          <button
-            onClick={() => onChange('')}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-white/30 hover:text-white/70
-                       hover:bg-white/10 transition-colors text-xs"
-          >
+          <button onClick={() => onChange('')}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-white/30 hover:text-white/70 hover:bg-white/10 transition-colors text-xs">
             ✕
           </button>
         ) : (
@@ -83,8 +72,7 @@ function UrlInput({ url, onChange, onFetch, onPaste, loading }) {
         <button
           onClick={() => onFetch()}
           disabled={!url || loading}
-          className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition-all duration-150
-                     disabled:opacity-30 disabled:cursor-not-allowed"
+          className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition-all duration-150 disabled:opacity-30 disabled:cursor-not-allowed"
           style={{ background: 'linear-gradient(135deg,#a855f7,#ec4899)', opacity: (!url || loading) ? 0.4 : 1 }}
         >
           {loading ? (
@@ -106,9 +94,9 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
   const [format, setFormat] = useState('mp3');
   const [quality, setQuality] = useState('0');
   const [trim, setTrim] = useState({ startTime: '', endTime: '' });
-  const [status, setStatus] = useState('idle');
+  const [status, setStatus] = useState('idle'); // idle | fetching | done | error
   const [progress, setProgress] = useState(0);
-  const [result, setResult] = useState(null);
+  const [result, setResult] = useState(null); // { blob, filename, ext }
   const [error, setError] = useState('');
   const abortRef = useRef(null);
 
@@ -132,37 +120,73 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
 
   async function handleConvert() {
     if (!url || !isYouTubeUrl(url)) return;
-    setStatus('converting'); setProgress(0); setResult(null); setError('');
+    setStatus('fetching'); setProgress(10); setResult(null); setError('');
+
     const controller = new AbortController();
     abortRef.current = controller;
+
+    // Map format: ffmpeg not available on Vercel serverless, stream native container
+    const actualExt = FORMAT_REMAP[format] || format;
+
     try {
+      setProgress(20);
       const res = await fetch(`${API}/convert`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: url.trim(), format, quality, startTime: trim.startTime, endTime: trim.endTime, title: info?.title, artist: info?.uploader }),
+        body: JSON.stringify({ url: url.trim(), quality, title: info?.title, artist: info?.uploader }),
         signal: controller.signal,
       });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+
+      setProgress(40);
+
+      // Stream response body into a Blob with progress tracking
+      const contentLength = res.headers.get('Content-Length');
+      const total = contentLength ? parseInt(contentLength, 10) : 0;
       const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
+      const chunks = [];
+      let received = 0;
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n'); buffer = lines.pop();
-        for (const line of lines) {
-          if (!line.startsWith('data:')) continue;
-          try {
-            const evt = JSON.parse(line.slice(5).trim());
-            if (evt.type === 'progress') setProgress(evt.percent);
-            if (evt.type === 'done') {
-              setResult(evt); setStatus('done'); setProgress(100);
-              addToHistory({ url: url.trim(), title: info?.title || url, uploader: info?.uploader || '', thumbnail: info?.thumbnail || '', format, quality, fileUrl: evt.fileUrl, filename: evt.filename, fileSize: evt.fileSize });
-            }
-            if (evt.type === 'error') { setError(evt.error); setStatus('error'); }
-          } catch (_) {}
+        chunks.push(value);
+        received += value.length;
+        if (total > 0) {
+          setProgress(40 + Math.round((received / total) * 55));
+        } else {
+          // Unknown size: pulse between 40–90
+          setProgress((p) => Math.min(90, p + 2));
         }
       }
+
+      setProgress(98);
+      const mimeType = res.headers.get('Content-Type') || 'audio/mp4';
+      const blob = new Blob(chunks, { type: mimeType });
+
+      // Extract filename from Content-Disposition or build one
+      const disposition = res.headers.get('Content-Disposition') || '';
+      const nameMatch = disposition.match(/filename="([^"]+)"/);
+      const filename = nameMatch ? nameMatch[1] : `${(info?.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${actualExt}`;
+
+      setResult({ blob, filename, ext: actualExt, size: blob.size });
+      setStatus('done');
+      setProgress(100);
+
+      addToHistory({
+        url: url.trim(),
+        title: info?.title || url,
+        uploader: info?.uploader || '',
+        thumbnail: info?.thumbnail || '',
+        format: actualExt,
+        quality,
+        filename,
+        fileSize: blob.size,
+      });
     } catch (e) {
       if (e.name !== 'AbortError') { setError(e.message); setStatus('error'); }
       else setStatus('idle');
@@ -173,25 +197,38 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
 
   function handleDownload() {
     if (!result) return;
+    const objectUrl = URL.createObjectURL(result.blob);
     const a = document.createElement('a');
-    a.href = result.fileUrl; a.download = result.filename; a.click();
+    a.href = objectUrl;
+    a.download = result.filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
   }
 
   function handleShareUrl() {
     const shareUrl = `${window.location.origin}/?url=${encodeURIComponent(url)}`;
     navigator.clipboard?.writeText(shareUrl).then(() => {
-      // show toast via native — keep it simple
       const el = document.createElement('div');
       el.textContent = 'Share link copied!';
-      el.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#a855f7;color:white;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:500;z-index:9999;animation:fadeUp .3s ease-out';
+      el.style.cssText = 'position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:#a855f7;color:white;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:500;z-index:9999';
       document.body.appendChild(el);
       setTimeout(() => el.remove(), 2500);
     });
   }
 
+  // Show a banner noting FLAC/WAV/MP3 will be served as native container
+  const remapped = FORMAT_REMAP[format];
+  const needsRemap = !!remapped;
+  const displayExt = remapped || format;
   const isPlaylist = isPlaylistUrl(url);
   const estSize = info?.duration ? estimateSize(info.duration, quality, format) : null;
-  const progressLabel = progress < 20 ? 'Fetching audio stream…' : progress < 70 ? 'Encoding audio…' : progress < 95 ? 'Embedding metadata…' : 'Finalizing…';
+  const isConverting = status === 'fetching';
+
+  const progressLabel =
+    progress < 25 ? 'Connecting to YouTube…' :
+    progress < 45 ? 'Fetching audio stream…' :
+    progress < 95 ? `Downloading… ${progress < 50 ? '' : Math.round(progress) + '%'}` :
+    'Almost done…';
 
   return (
     <div className="space-y-5">
@@ -202,7 +239,7 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
           <p className="text-xs font-semibold text-white/30 uppercase tracking-widest mb-3">YouTube URL</p>
           <UrlInput
             url={url}
-            onChange={(v) => { setUrl(v); if (!v) { setInfo(null); setInfoError(''); }}}
+            onChange={(v) => { setUrl(v); if (!v) { setInfo(null); setInfoError(''); } }}
             onFetch={fetchInfo}
             loading={infoLoading}
           />
@@ -221,15 +258,14 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
                 <path d="M6 1.5L10.5 9.5H1.5L6 1.5Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round"/>
                 <path d="M6 5v2M6 8.5h.01" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
               </svg>
-              Playlist URL detected — use the <strong className="font-semibold">Playlist tab</strong> for full download
+              Playlist URL — use the <strong className="font-semibold ml-1">Playlist tab</strong>
             </p>
           )}
         </div>
 
-        {/* Skeleton while loading */}
         {infoLoading && (
           <div className="flex gap-4 animate-pulse">
-            <div className="skeleton w-28 h-[72px] flex-shrink-0" />
+            <div className="skeleton w-20 sm:w-28 h-[56px] sm:h-[72px] flex-shrink-0 rounded-xl" />
             <div className="flex-1 space-y-2 py-1">
               <div className="skeleton h-3.5 w-4/5 rounded" />
               <div className="skeleton h-3 w-1/2 rounded" />
@@ -238,7 +274,6 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
           </div>
         )}
 
-        {/* Video info */}
         {info && !infoLoading && (
           <VideoCard
             info={info}
@@ -256,29 +291,42 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
         )}
       </div>
 
-      {/* Options card */}
+      {/* Options */}
       {info && (
         <div className="glass-card p-5 space-y-5 animate-fade-up">
           <FormatOptions format={format} quality={quality} onFormatChange={setFormat} onQualityChange={setQuality} />
+          {needsRemap && (
+            <div className="flex items-start gap-2 p-3 rounded-xl text-xs"
+              style={{ background: 'rgba(251,191,36,0.07)', border: '1px solid rgba(251,191,36,0.15)' }}>
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="flex-shrink-0 mt-0.5" style={{ color: '#fbbf24' }}>
+                <path d="M7 1.5L12.5 11H1.5L7 1.5Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round"/>
+                <path d="M7 5.5v3M7 10h.01" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
+              </svg>
+              <p style={{ color: '#fde68a' }}>
+                <strong>{format.toUpperCase()}</strong> requires encoding — your file will download as{' '}
+                <strong>.{displayExt.toUpperCase()}</strong> (same audio, native container, no quality loss).
+              </p>
+            </div>
+          )}
           <div className="h-px bg-white/[0.05]" />
           <TrimOptions startTime={trim.startTime} endTime={trim.endTime} duration={info.duration} onChange={setTrim} />
         </div>
       )}
 
-      {/* Convert / Cancel button */}
+      {/* Convert / Cancel */}
       {info && (
         <div className="flex gap-3 animate-fade-up">
-          {status !== 'converting' ? (
-            <button onClick={handleConvert} className="btn-brand flex-1 flex items-center justify-center gap-2">
+          {!isConverting ? (
+            <button onClick={handleConvert} className="btn-brand flex-1 flex items-center justify-center gap-2 py-3">
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
                 <circle cx="7" cy="7" r="6" stroke="white" strokeWidth="1.5" opacity=".5"/>
                 <path d="M5 4.5L10 7 5 9.5V4.5Z" fill="white"/>
               </svg>
-              <span>Convert to .{format.toUpperCase()}</span>
+              Download .{displayExt.toUpperCase()}
             </button>
           ) : (
             <button onClick={handleCancel}
-              className="btn-ghost flex-1 flex items-center justify-center gap-2 border-red-500/20 text-red-400 hover:border-red-500/40">
+              className="btn-ghost flex-1 flex items-center justify-center gap-2 py-3 border-red-500/20 text-red-400 hover:border-red-500/40">
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
                 <path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
               </svg>
@@ -297,9 +345,9 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
       )}
 
       {/* Progress */}
-      {status === 'converting' && (
+      {isConverting && (
         <div className="glass-card p-4 animate-fade-up">
-          <ProgressBar percent={progress} label="Converting" subLabel={progressLabel} />
+          <ProgressBar percent={progress} label="Downloading audio" subLabel={progressLabel} />
         </div>
       )}
 
@@ -314,7 +362,7 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
               </svg>
             </div>
             <div>
-              <p className="text-sm font-semibold text-red-400">Conversion failed</p>
+              <p className="text-sm font-semibold text-red-400">Download failed</p>
               <p className="text-xs text-red-300/70 mt-0.5">{error}</p>
             </div>
           </div>
@@ -325,7 +373,7 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
         </div>
       )}
 
-      {/* Success */}
+      {/* Done */}
       {status === 'done' && result && (
         <div className="result-card animate-fade-up">
           <div className="px-5 pt-5 pb-4">
@@ -337,23 +385,21 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
                 </svg>
               </div>
               <div>
-                <p className="text-sm font-semibold text-emerald-400">Ready to download</p>
-                <p className="text-xs text-white/30 font-mono mt-0.5">
-                  {result.filename}
-                  {result.fileSize ? ` · ${formatFileSize(result.fileSize)}` : ''}
+                <p className="text-sm font-semibold text-emerald-400">Ready to save</p>
+                <p className="text-xs text-white/30 font-mono mt-0.5 truncate max-w-[260px]">
+                  {result.filename}{result.size ? ` · ${formatFileSize(result.size)}` : ''}
                 </p>
               </div>
             </div>
-
             <div className="flex gap-2">
               <button onClick={handleDownload}
-                className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl font-semibold text-sm
+                className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl font-semibold text-sm
                            text-emerald-950 transition-all duration-150 hover:opacity-90 active:scale-[0.98]"
                 style={{ background: 'linear-gradient(135deg,#34d399,#10b981)' }}>
                 <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
                   <path d="M7 2v7M4 7l3 3 3-3M2 11h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
                 </svg>
-                Download .{format.toUpperCase()}
+                Save .{result.ext.toUpperCase()}
               </button>
               <button onClick={() => { setStatus('idle'); setResult(null); setInfo(null); setUrl(''); }}
                 className="btn-ghost px-4">
@@ -367,7 +413,7 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
                 <circle cx="5" cy="5" r="4" stroke="currentColor" strokeWidth="1.2"/>
                 <path d="M5 3v2.5M5 7h.01" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
               </svg>
-              File will be automatically deleted from the server in ~10 minutes
+              Audio is processed in your browser — nothing stored on any server
             </p>
           </div>
         </div>

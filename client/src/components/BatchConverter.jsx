@@ -15,7 +15,10 @@ function JobRow({ job, index }) {
   const jl = JOB_LABEL[job.status] || JOB_LABEL.pending;
 
   function download() {
-    const a = document.createElement('a'); a.href = job.result.fileUrl; a.download = job.result.filename; a.click();
+    const objectUrl = URL.createObjectURL(job.result.blob);
+    const a = document.createElement('a');
+    a.href = objectUrl; a.download = job.result.filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
   }
 
   return (
@@ -85,33 +88,39 @@ export default function BatchConverter() {
 
   async function processOne(url, index) {
     const update = (patch) => setJobs((prev) => prev.map((j, i) => (i === index ? { ...j, ...patch } : j)));
-    update({ status: 'converting', progress: 0 });
+    update({ status: 'converting', progress: 10 });
     try {
       const res = await fetch(`${API}/convert`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url, format, quality }),
+        body: JSON.stringify({ url, quality }),
       });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      update({ progress: 30 });
+      const contentLength = res.headers.get('Content-Length');
+      const total = contentLength ? parseInt(contentLength, 10) : 0;
       const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
+      const chunks = [];
+      let received = 0;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n'); buffer = lines.pop();
-        for (const line of lines) {
-          if (!line.startsWith('data:')) continue;
-          try {
-            const evt = JSON.parse(line.slice(5).trim());
-            if (evt.type === 'progress') update({ progress: evt.percent });
-            if (evt.type === 'done') {
-              update({ status: 'done', progress: 100, result: evt });
-              addToHistory({ url, format, quality, fileUrl: evt.fileUrl, filename: evt.filename, fileSize: evt.fileSize });
-            }
-            if (evt.type === 'error') update({ status: 'error', error: evt.error });
-          } catch (_) {}
-        }
+        chunks.push(value);
+        received += value.length;
+        update({ progress: total > 0 ? 30 + Math.round((received / total) * 65) : Math.min(90, 30 + received / 50000) });
+      }
+      const mimeType = res.headers.get('Content-Type') || 'audio/mp4';
+      const blob = new Blob(chunks, { type: mimeType });
+      const disposition = res.headers.get('Content-Disposition') || '';
+      const nameMatch = disposition.match(/filename="([^"]+)"/);
+      const ext = mimeType.includes('webm') ? 'webm' : 'm4a';
+      const filename = nameMatch ? nameMatch[1] : `audio.${ext}`;
+      update({ status: 'done', progress: 100, result: { blob, filename, ext, size: blob.size } });
+      addToHistory({ url, format: ext, quality, filename, fileSize: blob.size });
+      { // empty block to avoid dangling else
       }
     } catch (e) { update({ status: 'error', error: e.message }); }
   }
@@ -185,7 +194,7 @@ export default function BatchConverter() {
             </p>
             {doneCount > 0 && (
               <p className="text-xs text-emerald-400">
-                {formatFileSize(jobs.filter((j) => j.result?.fileSize).reduce((a, j) => a + j.result.fileSize, 0))} total
+                {formatFileSize(jobs.filter((j) => j.result?.size).reduce((a, j) => a + j.result.size, 0))} total
               </p>
             )}
           </div>

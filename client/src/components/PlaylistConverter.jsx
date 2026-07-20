@@ -124,53 +124,67 @@ export default function PlaylistConverter() {
     const selectedTracks = tracks.filter((_, i) => selected.has(i));
     if (!selectedTracks.length) return;
     setConverting(true); setDone(false);
-    const indexMap = tracks.map((_, i) => i).filter((i) => selected.has(i));
-    const controller = new AbortController();
-    abortRef.current = controller;
+    abortRef.current = { aborted: false };
 
-    try {
-      const res = await fetch(`${API}/playlist-convert`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tracks: selectedTracks, format, quality }),
-        signal: controller.signal,
-      });
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      while (true) {
-        const { done: sd, value } = await reader.read();
-        if (sd) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n'); buffer = lines.pop();
-        for (const line of lines) {
-          if (!line.startsWith('data:')) continue;
-          try {
-            const evt = JSON.parse(line.slice(5).trim());
-            const origIdx = indexMap[evt.index];
-            if (evt.type === 'track-start') setTrackStatus((s) => ({ ...s, [origIdx]: 'downloading' }));
-            if (evt.type === 'track-progress') setTrackProgress((p) => ({ ...p, [origIdx]: evt.percent }));
-            if (evt.type === 'track-done') {
-              setTrackStatus((s) => ({ ...s, [origIdx]: 'done' }));
-              setTrackResult((r) => ({ ...r, [origIdx]: evt }));
-              addToHistory({ url: selectedTracks[evt.index]?.url, title: selectedTracks[evt.index]?.title, uploader: selectedTracks[evt.index]?.uploader, thumbnail: selectedTracks[evt.index]?.thumbnail, format, quality, fileUrl: evt.fileUrl, filename: evt.filename, fileSize: evt.fileSize });
-            }
-            if (evt.type === 'track-error') setTrackStatus((s) => ({ ...s, [origIdx]: 'error' }));
-            if (evt.type === 'playlist-done') setDone(true);
-          } catch (_) {}
+    for (let si = 0; si < selectedTracks.length; si++) {
+      if (abortRef.current.aborted) break;
+      const track = selectedTracks[si];
+      const origIdx = tracks.indexOf(track);
+
+      setTrackStatus((s) => ({ ...s, [origIdx]: 'downloading' }));
+      setTrackProgress((p) => ({ ...p, [origIdx]: 0 }));
+
+      try {
+        const res = await fetch(`${API}/convert`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: track.url, quality }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const contentLength = res.headers.get('Content-Length');
+        const total = contentLength ? parseInt(contentLength, 10) : 0;
+        const reader = res.body.getReader();
+        const chunks = [];
+        let received = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          received += value.length;
+          const pct = total > 0 ? Math.round((received / total) * 100) : Math.min(90, received / 50000);
+          setTrackProgress((p) => ({ ...p, [origIdx]: pct }));
         }
+
+        const mimeType = res.headers.get('Content-Type') || 'audio/mp4';
+        const blob = new Blob(chunks, { type: mimeType });
+        const disposition = res.headers.get('Content-Disposition') || '';
+        const nameMatch = disposition.match(/filename="([^"]+)"/);
+        const ext = mimeType.includes('webm') ? 'webm' : 'm4a';
+        const filename = nameMatch ? nameMatch[1] : `${(track.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${ext}`;
+
+        setTrackStatus((s) => ({ ...s, [origIdx]: 'done' }));
+        setTrackProgress((p) => ({ ...p, [origIdx]: 100 }));
+        setTrackResult((r) => ({ ...r, [origIdx]: { blob, filename, ext, size: blob.size } }));
+        addToHistory({ url: track.url, title: track.title, uploader: track.uploader, thumbnail: track.thumbnail, format: ext, quality, filename, fileSize: blob.size });
+      } catch (e) {
+        setTrackStatus((s) => ({ ...s, [origIdx]: 'error' }));
       }
-    } catch (e) { if (e.name !== 'AbortError') console.error(e); }
-    finally { setConverting(false); }
+    }
+
+    setDone(true);
+    setConverting(false);
   }
 
   function downloadFile(r) {
-    const a = document.createElement('a'); a.href = r.fileUrl; a.download = r.filename; a.click();
+    const objectUrl = URL.createObjectURL(r.blob);
+    const a = document.createElement('a'); a.href = objectUrl; a.download = r.filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
   }
 
   function downloadAll() {
-    const results = Object.values(trackResult).filter(Boolean);
-    results.forEach((r, i) => setTimeout(() => downloadFile(r), i * 300));
+    Object.values(trackResult).filter(Boolean).forEach((r, i) => setTimeout(() => downloadFile(r), i * 300));
   }
 
   const doneCount = Object.values(trackStatus).filter((s) => s === 'done').length;
@@ -255,7 +269,7 @@ export default function PlaylistConverter() {
           {/* Convert button */}
           {!done ? (
             <button
-              onClick={converting ? () => abortRef.current?.abort() : handleConvert}
+              onClick={converting ? () => { if (abortRef.current) abortRef.current.aborted = true; setConverting(false); } : handleConvert}
               disabled={!converting && !selected.size}
               className={converting
                 ? 'w-full py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 btn-ghost border-red-500/20 text-red-400 hover:border-red-500/40'
