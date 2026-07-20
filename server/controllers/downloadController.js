@@ -154,7 +154,18 @@ const MIME_MAP = {
   webm: 'audio/webm',
 };
 
-const QUALITY_ARG = { '0': '0', '3': '3', '5': '5', '9': '9' };
+// ffmpeg codec per format
+const CODEC_MAP = {
+  mp3: 'libmp3lame',
+  m4a: 'aac',
+  flac: 'flac',
+  wav: 'pcm_s16le',
+  ogg: 'libvorbis',
+  webm: 'libopus',
+};
+
+// yt-dlp audio quality → ffmpeg -q:a value (lower = better for VBR codecs)
+const FFMPEG_QUALITY = { '0': '0', '3': '3', '5': '5', '9': '9' };
 
 async function convertAndDownload(req, res) {
   const { url, format = 'mp3', quality = '0', title } = req.body;
@@ -163,43 +174,50 @@ async function convertAndDownload(req, res) {
     return res.status(400).json({ error: 'Invalid or missing YouTube URL' });
   }
 
-  const safeFormat = Object.keys(MIME_MAP).includes(format) ? format : 'mp3';
-  const safeQuality = QUALITY_ARG[String(quality)] || '0';
+  const safeFormat = MIME_MAP[format] ? format : 'mp3';
+  const safeQuality = FFMPEG_QUALITY[String(quality)] || '0';
   const mimeType = MIME_MAP[safeFormat];
+  const codec = CODEC_MAP[safeFormat];
 
   try {
-    // Get title first if not provided
-    let safeTitle = (title || '').replace(/[^\w\s\-]/g, '').trim().slice(0, 80);
-    if (!safeTitle) {
-      const infoRaw = await runYtDlp(['--dump-single-json', '--no-playlist', '--no-warnings', '--skip-download', url]);
-      const info = JSON.parse(infoRaw);
-      safeTitle = (info.title || 'audio').replace(/[^\w\s\-]/g, '').trim().slice(0, 80) || 'audio';
-    }
+    // Step 1: resolve stream URL + title via yt-dlp
+    const raw = await runYtDlp([
+      '--dump-single-json',
+      '--no-playlist',
+      '--no-warnings',
+      '-f', 'bestaudio/best',
+      url,
+    ]);
+    const info = JSON.parse(raw);
+
+    const videoTitle = title || info.title || 'audio';
+    const safeTitle = videoTitle.replace(/[^\w\s\-]/g, '').trim().slice(0, 80) || 'audio';
+    const streamUrl = info.url;
+    if (!streamUrl) throw new Error('Could not resolve stream URL');
 
     res.setHeader('Content-Type', mimeType);
     res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.${safeFormat}"`);
     res.setHeader('Access-Control-Allow-Origin', '*');
 
-    // yt-dlp pipes converted audio to stdout → stream directly to browser
-    const args = [
-      '--no-playlist',
-      '--no-warnings',
-      '-f', 'bestaudio/best',
-      '-x',
-      '--audio-format', safeFormat,
-      '--audio-quality', safeQuality,
-      '-o', '-',  // output to stdout
-      url,
+    // Step 2: ffmpeg reads from the YouTube CDN URL, encodes, pipes to stdout → res
+    const ffmpegArgs = [
+      '-hide_banner', '-loglevel', 'error',
+      '-i', streamUrl,
+      '-vn',                      // no video
+      '-acodec', codec,
+      '-q:a', safeQuality,        // VBR quality (ignored for lossless formats)
+      '-f', safeFormat === 'm4a' ? 'adts' : safeFormat,  // m4a needs adts container for streaming
+      'pipe:1',                   // output to stdout
     ];
 
     await new Promise((resolve, reject) => {
-      const proc = spawn('yt-dlp', args);
-      proc.stdout.pipe(res);
+      const ff = spawn('ffmpeg', ffmpegArgs);
+      ff.stdout.pipe(res);
       let stderr = '';
-      proc.stderr.on('data', (d) => (stderr += d.toString()));
-      proc.on('close', (code) => code === 0 ? resolve() : reject(new Error(stderr || `yt-dlp exit ${code}`)));
-      proc.on('error', reject);
-      req.on('close', () => proc.kill('SIGTERM'));
+      ff.stderr.on('data', (d) => (stderr += d.toString()));
+      ff.on('close', (code) => code === 0 ? resolve() : reject(new Error(stderr.slice(-300) || `ffmpeg exit ${code}`)));
+      ff.on('error', (e) => reject(new Error(`ffmpeg not found: ${e.message}`)));
+      req.on('close', () => ff.kill('SIGTERM'));
     });
   } catch (err) {
     if (!res.headersSent) res.status(500).json({ error: err.message });
