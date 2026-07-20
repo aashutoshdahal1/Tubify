@@ -127,7 +127,7 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
       const res = await fetch(`${API}/convert`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: url.trim(), quality, title: info?.title }),
+        body: JSON.stringify({ url: url.trim(), format, quality, title: info?.title }),
         signal: controller.signal,
       });
 

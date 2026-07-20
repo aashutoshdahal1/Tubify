@@ -138,17 +138,17 @@ export default function PlaylistConverter() {
         const res = await fetch(`${API}/convert`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: track.url, quality }),
+          body: JSON.stringify({ url: track.url, format, quality }),
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
           throw new Error(err.error || `HTTP ${res.status}`);
         }
-        const mimeType = res.headers.get('Content-Type') || 'audio/mp4';
-        const finalExt = mimeType.includes('webm') ? 'webm' : 'm4a';
+        const mimeType = res.headers.get('Content-Type') || 'audio/mpeg';
         const disposition = res.headers.get('Content-Disposition') || '';
         const nameMatch = disposition.match(/filename="([^"]+)"/);
-        const filename = nameMatch ? nameMatch[1] : `${(track.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${finalExt}`;
+        const filename = nameMatch ? nameMatch[1] : `${(track.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${format}`;
+        const finalExt = filename.split('.').pop() || format;
         const total = parseInt(res.headers.get('Content-Length') || '0', 10);
         const reader = res.body.getReader();
         const chunks = [];

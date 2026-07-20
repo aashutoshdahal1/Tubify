@@ -93,18 +93,18 @@ export default function BatchConverter() {
       const res = await fetch(`${API}/convert`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url, quality }),
+        body: JSON.stringify({ url, format, quality }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
         throw new Error(err.error || `HTTP ${res.status}`);
       }
       update({ progress: 30 });
-      const mimeType = res.headers.get('Content-Type') || 'audio/mp4';
-      const finalExt = mimeType.includes('webm') ? 'webm' : 'm4a';
+      const mimeType = res.headers.get('Content-Type') || 'audio/mpeg';
       const disposition = res.headers.get('Content-Disposition') || '';
       const nameMatch = disposition.match(/filename="([^"]+)"/);
-      const filename = nameMatch ? nameMatch[1] : `audio.${finalExt}`;
+      const filename = nameMatch ? nameMatch[1] : `audio.${format}`;
+      const finalExt = filename.split('.').pop() || format;
       const total = parseInt(res.headers.get('Content-Length') || '0', 10);
       const reader = res.body.getReader();
       const chunks = [];

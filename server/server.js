@@ -4,7 +4,9 @@ const rateLimit = require('express-rate-limit');
 const downloadRoutes = require('./routes/download');
 
 const app = express();
-const PORT = process.env.PORT || 3001;
+const PORT = process.env.PORT || 5007;
+
+app.set('trust proxy', 1); // Cloudflare Tunnel sets X-Forwarded-For
 
 app.use(cors({
   origin: [
@@ -12,6 +14,7 @@ app.use(cors({
     /\.vercel\.app$/,
     'http://localhost:5173',
     'http://localhost:4173',
+    'http://localhost:3000',
   ],
 }));
 app.use(express.json());
