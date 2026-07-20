@@ -7,9 +7,6 @@ import { isYouTubeUrl, isPlaylistUrl, estimateSize, addToHistory, formatFileSize
 
 const API = (import.meta.env.VITE_API_URL || '/api/download').replace(/\/$/, '');
 
-// Formats that need ffmpeg — not available on serverless. Map to streamable equivalents.
-const FORMAT_REMAP = { mp3: 'm4a', flac: 'm4a', wav: 'm4a', ogg: 'webm' };
-const FORMAT_LABEL = { m4a: 'M4A', webm: 'WebM', mp3: 'MP3', ogg: 'OGG' };
 
 function PasteButton({ onClick }) {
   return (
@@ -125,8 +122,6 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const actualExt = FORMAT_REMAP[format] || format;
-
     try {
       setProgress(20);
       const res = await fetch(`${API}/convert`, {
@@ -145,9 +140,9 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
 
       const disposition = res.headers.get('Content-Disposition') || '';
       const nameMatch = disposition.match(/filename="([^"]+)"/);
-      const mimeType = res.headers.get('Content-Type') || 'audio/mp4';
-      const finalExt = mimeType.includes('webm') ? 'webm' : 'm4a';
-      const filename = nameMatch ? nameMatch[1] : `${(info?.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${finalExt}`;
+      const mimeType = res.headers.get('Content-Type') || 'audio/mpeg';
+      const filename = nameMatch ? nameMatch[1] : `${(info?.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${format}`;
+      const finalExt = filename.split('.').pop() || format;
 
       const total = parseInt(res.headers.get('Content-Length') || '0', 10);
       const reader = res.body.getReader();
@@ -208,10 +203,6 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
     });
   }
 
-  // Show a banner noting FLAC/WAV/MP3 will be served as native container
-  const remapped = FORMAT_REMAP[format];
-  const needsRemap = !!remapped;
-  const displayExt = remapped || format;
   const isPlaylist = isPlaylistUrl(url);
   const estSize = info?.duration ? estimateSize(info.duration, quality, format) : null;
   const isConverting = status === 'fetching';
@@ -287,19 +278,6 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
       {info && (
         <div className="glass-card p-5 space-y-5 animate-fade-up">
           <FormatOptions format={format} quality={quality} onFormatChange={setFormat} onQualityChange={setQuality} />
-          {needsRemap && (
-            <div className="flex items-start gap-2 p-3 rounded-xl text-xs"
-              style={{ background: 'rgba(251,191,36,0.07)', border: '1px solid rgba(251,191,36,0.15)' }}>
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="flex-shrink-0 mt-0.5" style={{ color: '#fbbf24' }}>
-                <path d="M7 1.5L12.5 11H1.5L7 1.5Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round"/>
-                <path d="M7 5.5v3M7 10h.01" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
-              </svg>
-              <p style={{ color: '#fde68a' }}>
-                <strong>{format.toUpperCase()}</strong> requires encoding — your file will download as{' '}
-                <strong>.{displayExt.toUpperCase()}</strong> (same audio, native container, no quality loss).
-              </p>
-            </div>
-          )}
           <div className="h-px bg-white/[0.05]" />
           <TrimOptions startTime={trim.startTime} endTime={trim.endTime} duration={info.duration} onChange={setTrim} />
         </div>
@@ -314,7 +292,7 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
                 <circle cx="7" cy="7" r="6" stroke="white" strokeWidth="1.5" opacity=".5"/>
                 <path d="M5 4.5L10 7 5 9.5V4.5Z" fill="white"/>
               </svg>
-              Download .{displayExt.toUpperCase()}
+              Download .{format.toUpperCase()}
             </button>
           ) : (
             <button onClick={handleCancel}

@@ -1,5 +1,4 @@
 const { spawn } = require('child_process');
-const https = require('https');
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -146,73 +145,65 @@ async function searchYouTube(req, res) {
 // Returns JSON { streamUrl, ext, mimeType, contentLength, filename }
 // Browser fetches streamUrl directly from YouTube CDN — no proxying needed.
 
-const QUALITY_FORMAT = {
-  '0': 'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio',
-  '3': 'bestaudio[ext=m4a][abr<=200]/bestaudio[abr<=200]/bestaudio',
-  '5': 'bestaudio[ext=m4a][abr<=130]/bestaudio[abr<=130]/bestaudio',
-  '9': 'bestaudio[ext=m4a][abr<=100]/bestaudio[abr<=100]/bestaudio',
+const MIME_MAP = {
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  flac: 'audio/flac',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  webm: 'audio/webm',
 };
 
+const QUALITY_ARG = { '0': '0', '3': '3', '5': '5', '9': '9' };
+
 async function convertAndDownload(req, res) {
-  const { url, quality = '0', title } = req.body;
+  const { url, format = 'mp3', quality = '0', title } = req.body;
 
   if (!url || !isYouTubeUrl(url)) {
     return res.status(400).json({ error: 'Invalid or missing YouTube URL' });
   }
 
-  const safeQuality = ['0', '3', '5', '9'].includes(String(quality)) ? String(quality) : '0';
-  const formatStr = QUALITY_FORMAT[safeQuality];
+  const safeFormat = Object.keys(MIME_MAP).includes(format) ? format : 'mp3';
+  const safeQuality = QUALITY_ARG[String(quality)] || '0';
+  const mimeType = MIME_MAP[safeFormat];
 
   try {
-    const raw = await runYtDlp([
-      '--dump-single-json',
+    // Get title first if not provided
+    let safeTitle = (title || '').replace(/[^\w\s\-]/g, '').trim().slice(0, 80);
+    if (!safeTitle) {
+      const infoRaw = await runYtDlp(['--dump-single-json', '--no-playlist', '--no-warnings', '--skip-download', url]);
+      const info = JSON.parse(infoRaw);
+      safeTitle = (info.title || 'audio').replace(/[^\w\s\-]/g, '').trim().slice(0, 80) || 'audio';
+    }
+
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.${safeFormat}"`);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+
+    // yt-dlp pipes converted audio to stdout → stream directly to browser
+    const args = [
       '--no-playlist',
       '--no-warnings',
-      '-f', formatStr,
+      '-f', 'bestaudio/best',
+      '-x',
+      '--audio-format', safeFormat,
+      '--audio-quality', safeQuality,
+      '-o', '-',  // output to stdout
       url,
-    ]);
-
-    const info = JSON.parse(raw);
-    const videoTitle = title || info.title || 'audio';
-    const safeTitle = videoTitle.replace(/[^\w\s\-]/g, '').trim().slice(0, 80) || 'audio';
-
-    const streamUrl = info.url;
-    if (!streamUrl) throw new Error('Could not resolve audio stream URL');
-
-    const ext = info.ext === 'webm' ? 'webm' : 'm4a';
-    const mimeType = ext === 'webm' ? 'audio/webm' : 'audio/mp4';
-    const contentLength = info.filesize || info.filesize_approx;
-
-    // Proxy the stream through the Pi — googlevideo.com has no CORS headers
-    // so the browser can't fetch directly. Pi is residential so no bot block.
-    res.setHeader('Content-Type', mimeType);
-    res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.${ext}"`);
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    if (contentLength) res.setHeader('Content-Length', contentLength);
+    ];
 
     await new Promise((resolve, reject) => {
-      const parsedUrl = new URL(streamUrl);
-      const options = {
-        hostname: parsedUrl.hostname,
-        path: parsedUrl.pathname + parsedUrl.search,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36',
-          'Referer': 'https://www.youtube.com/',
-        },
-      };
-      https.get(options, (upstream) => {
-        if (!contentLength) {
-          const cl = upstream.headers['content-length'];
-          if (cl) res.setHeader('Content-Length', cl);
-        }
-        upstream.pipe(res);
-        upstream.on('end', resolve);
-        upstream.on('error', reject);
-        req.on('close', () => upstream.destroy());
-      }).on('error', reject);
+      const proc = spawn('yt-dlp', args);
+      proc.stdout.pipe(res);
+      let stderr = '';
+      proc.stderr.on('data', (d) => (stderr += d.toString()));
+      proc.on('close', (code) => code === 0 ? resolve() : reject(new Error(stderr || `yt-dlp exit ${code}`)));
+      proc.on('error', reject);
+      req.on('close', () => proc.kill('SIGTERM'));
     });
   } catch (err) {
     if (!res.headersSent) res.status(500).json({ error: err.message });
+    else res.end();
   }
 }
 
