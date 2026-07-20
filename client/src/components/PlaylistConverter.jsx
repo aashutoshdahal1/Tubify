@@ -135,16 +135,27 @@ export default function PlaylistConverter() {
       setTrackProgress((p) => ({ ...p, [origIdx]: 0 }));
 
       try {
+        // Step 1: resolve audio URL via server
         const res = await fetch(`${API}/convert`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url: track.url, quality }),
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+          throw new Error(err.error || `HTTP ${res.status}`);
+        }
+        const { streamUrl, ext, mimeType, contentLength, filename: serverFilename } = await res.json();
+        const finalExt = ext || 'm4a';
+        const filename = serverFilename || `${(track.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${finalExt}`;
 
-        const contentLength = res.headers.get('Content-Length');
-        const total = contentLength ? parseInt(contentLength, 10) : 0;
-        const reader = res.body.getReader();
+        setTrackProgress((p) => ({ ...p, [origIdx]: 20 }));
+
+        // Step 2: browser fetches from YouTube CDN directly
+        const audioRes = await fetch(streamUrl);
+        if (!audioRes.ok) throw new Error(`Stream fetch failed: HTTP ${audioRes.status}`);
+        const total = contentLength || parseInt(audioRes.headers.get('Content-Length') || '0', 10);
+        const reader = audioRes.body.getReader();
         const chunks = [];
         let received = 0;
 
@@ -153,21 +164,16 @@ export default function PlaylistConverter() {
           if (done) break;
           chunks.push(value);
           received += value.length;
-          const pct = total > 0 ? Math.round((received / total) * 100) : Math.min(90, received / 50000);
+          const pct = total > 0 ? 20 + Math.round((received / total) * 78) : Math.min(90, received / 50000);
           setTrackProgress((p) => ({ ...p, [origIdx]: pct }));
         }
 
-        const mimeType = res.headers.get('Content-Type') || 'audio/mp4';
-        const blob = new Blob(chunks, { type: mimeType });
-        const disposition = res.headers.get('Content-Disposition') || '';
-        const nameMatch = disposition.match(/filename="([^"]+)"/);
-        const ext = mimeType.includes('webm') ? 'webm' : 'm4a';
-        const filename = nameMatch ? nameMatch[1] : `${(track.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${ext}`;
+        const blob = new Blob(chunks, { type: mimeType || 'audio/mp4' });
 
         setTrackStatus((s) => ({ ...s, [origIdx]: 'done' }));
         setTrackProgress((p) => ({ ...p, [origIdx]: 100 }));
-        setTrackResult((r) => ({ ...r, [origIdx]: { blob, filename, ext, size: blob.size } }));
-        addToHistory({ url: track.url, title: track.title, uploader: track.uploader, thumbnail: track.thumbnail, format: ext, quality, filename, fileSize: blob.size });
+        setTrackResult((r) => ({ ...r, [origIdx]: { blob, filename, ext: finalExt, size: blob.size } }));
+        addToHistory({ url: track.url, title: track.title, uploader: track.uploader, thumbnail: track.thumbnail, format: finalExt, quality, filename, fileSize: blob.size });
       } catch (e) {
         setTrackStatus((s) => ({ ...s, [origIdx]: 'error' }));
       }

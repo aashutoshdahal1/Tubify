@@ -125,15 +125,15 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    // Map format: ffmpeg not available on Vercel serverless, stream native container
     const actualExt = FORMAT_REMAP[format] || format;
 
     try {
       setProgress(20);
+      // Step 1: server resolves the audio stream URL via yt-dlp
       const res = await fetch(`${API}/convert`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: url.trim(), quality, title: info?.title, artist: info?.uploader }),
+        body: JSON.stringify({ url: url.trim(), quality, title: info?.title }),
         signal: controller.signal,
       });
 
@@ -142,12 +142,18 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
         throw new Error(err.error || `HTTP ${res.status}`);
       }
 
+      const { streamUrl, ext, mimeType, contentLength, filename: serverFilename } = await res.json();
+      const finalExt = ext || actualExt;
+      const filename = serverFilename || `${(info?.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${finalExt}`;
+
       setProgress(40);
 
-      // Stream response body into a Blob with progress tracking
-      const contentLength = res.headers.get('Content-Length');
-      const total = contentLength ? parseInt(contentLength, 10) : 0;
-      const reader = res.body.getReader();
+      // Step 2: browser fetches directly from YouTube CDN (no datacenter IP block)
+      const audioRes = await fetch(streamUrl, { signal: controller.signal });
+      if (!audioRes.ok) throw new Error(`Stream fetch failed: HTTP ${audioRes.status}`);
+
+      const total = contentLength || parseInt(audioRes.headers.get('Content-Length') || '0', 10);
+      const reader = audioRes.body.getReader();
       const chunks = [];
       let received = 0;
 
@@ -156,24 +162,13 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
         if (done) break;
         chunks.push(value);
         received += value.length;
-        if (total > 0) {
-          setProgress(40 + Math.round((received / total) * 55));
-        } else {
-          // Unknown size: pulse between 40–90
-          setProgress((p) => Math.min(90, p + 2));
-        }
+        setProgress(total > 0 ? 40 + Math.round((received / total) * 55) : Math.min(90, 40 + received / 50000));
       }
 
       setProgress(98);
-      const mimeType = res.headers.get('Content-Type') || 'audio/mp4';
-      const blob = new Blob(chunks, { type: mimeType });
+      const blob = new Blob(chunks, { type: mimeType || 'audio/mp4' });
 
-      // Extract filename from Content-Disposition or build one
-      const disposition = res.headers.get('Content-Disposition') || '';
-      const nameMatch = disposition.match(/filename="([^"]+)"/);
-      const filename = nameMatch ? nameMatch[1] : `${(info?.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${actualExt}`;
-
-      setResult({ blob, filename, ext: actualExt, size: blob.size });
+      setResult({ blob, filename, ext: finalExt, size: blob.size });
       setStatus('done');
       setProgress(100);
 
@@ -182,7 +177,7 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
         title: info?.title || url,
         uploader: info?.uploader || '',
         thumbnail: info?.thumbnail || '',
-        format: actualExt,
+        format: finalExt,
         quality,
         filename,
         fileSize: blob.size,

@@ -1,14 +1,13 @@
 const { create } = require('youtube-dl-exec');
 const path = require('path');
 
-// On Vercel: bin/yt-dlp is the standalone Linux binary (downloaded in buildCommand).
-// Locally: fall back to system yt-dlp.
 const BINARY = process.env.VERCEL
   ? path.join(process.cwd(), 'bin', 'yt-dlp')
   : (process.env.YTDLP_PATH || 'yt-dlp');
 
 const youtubedl = create(BINARY);
 
+// Quality → yt-dlp format string
 const QUALITY_FORMAT = {
   '0': 'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio',
   '3': 'bestaudio[ext=m4a][abr<=200]/bestaudio[abr<=200]/bestaudio',
@@ -59,33 +58,16 @@ module.exports = async function handler(req, res) {
     const mimeType = ext === 'webm' ? 'audio/webm' : 'audio/mp4';
     const contentLength = info.filesize || info.filesize_approx;
 
-    res.setHeader('Content-Type', mimeType);
-    res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.${ext}"`);
-    if (contentLength) res.setHeader('Content-Length', contentLength);
-
-    const upstream = await fetch(streamUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36',
-        'Referer': 'https://www.youtube.com/',
-      },
+    // Return the resolved URL as JSON — the browser fetches it directly.
+    // YouTube CDN (googlevideo.com) allows browser requests; only datacenter IPs are bot-blocked.
+    res.json({
+      streamUrl,
+      ext,
+      mimeType,
+      contentLength: contentLength || null,
+      filename: `${safeTitle}.${ext}`,
     });
-
-    if (!upstream.ok) throw new Error(`Upstream HTTP ${upstream.status}`);
-
-    if (!contentLength) {
-      const cl = upstream.headers.get('Content-Length');
-      if (cl) res.setHeader('Content-Length', cl);
-    }
-
-    const reader = upstream.body.getReader();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      res.write(value);
-    }
-    res.end();
   } catch (err) {
-    if (!res.headersSent) res.status(500).json({ error: err.message });
-    else res.end();
+    res.status(500).json({ error: err.message });
   }
 };
