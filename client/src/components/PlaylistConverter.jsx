@@ -135,7 +135,6 @@ export default function PlaylistConverter() {
       setTrackProgress((p) => ({ ...p, [origIdx]: 0 }));
 
       try {
-        // Step 1: resolve audio URL via server
         const res = await fetch(`${API}/convert`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -145,30 +144,28 @@ export default function PlaylistConverter() {
           const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
           throw new Error(err.error || `HTTP ${res.status}`);
         }
-        const { streamUrl, ext, mimeType, contentLength, filename: serverFilename } = await res.json();
-        const finalExt = ext || 'm4a';
-        const filename = serverFilename || `${(track.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${finalExt}`;
-
-        setTrackProgress((p) => ({ ...p, [origIdx]: 20 }));
-
-        // Step 2: browser fetches from YouTube CDN directly
-        const audioRes = await fetch(streamUrl);
-        if (!audioRes.ok) throw new Error(`Stream fetch failed: HTTP ${audioRes.status}`);
-        const total = contentLength || parseInt(audioRes.headers.get('Content-Length') || '0', 10);
-        const reader = audioRes.body.getReader();
+        const mimeType = res.headers.get('Content-Type') || 'audio/mp4';
+        const finalExt = mimeType.includes('webm') ? 'webm' : 'm4a';
+        const disposition = res.headers.get('Content-Disposition') || '';
+        const nameMatch = disposition.match(/filename="([^"]+)"/);
+        const filename = nameMatch ? nameMatch[1] : `${(track.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${finalExt}`;
+        const total = parseInt(res.headers.get('Content-Length') || '0', 10);
+        const reader = res.body.getReader();
         const chunks = [];
         let received = 0;
+
+        setTrackProgress((p) => ({ ...p, [origIdx]: 10 }));
 
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           chunks.push(value);
           received += value.length;
-          const pct = total > 0 ? 20 + Math.round((received / total) * 78) : Math.min(90, received / 50000);
+          const pct = total > 0 ? 10 + Math.round((received / total) * 88) : Math.min(90, received / 50000);
           setTrackProgress((p) => ({ ...p, [origIdx]: pct }));
         }
 
-        const blob = new Blob(chunks, { type: mimeType || 'audio/mp4' });
+        const blob = new Blob(chunks, { type: mimeType });
 
         setTrackStatus((s) => ({ ...s, [origIdx]: 'done' }));
         setTrackProgress((p) => ({ ...p, [origIdx]: 100 }));

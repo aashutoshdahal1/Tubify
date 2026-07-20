@@ -129,7 +129,6 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
 
     try {
       setProgress(20);
-      // Step 1: server resolves the audio stream URL via yt-dlp
       const res = await fetch(`${API}/convert`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -142,18 +141,16 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
         throw new Error(err.error || `HTTP ${res.status}`);
       }
 
-      const { streamUrl, ext, mimeType, contentLength, filename: serverFilename } = await res.json();
-      const finalExt = ext || actualExt;
-      const filename = serverFilename || `${(info?.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${finalExt}`;
-
       setProgress(40);
 
-      // Step 2: browser fetches directly from YouTube CDN (no datacenter IP block)
-      const audioRes = await fetch(streamUrl, { signal: controller.signal });
-      if (!audioRes.ok) throw new Error(`Stream fetch failed: HTTP ${audioRes.status}`);
+      const disposition = res.headers.get('Content-Disposition') || '';
+      const nameMatch = disposition.match(/filename="([^"]+)"/);
+      const mimeType = res.headers.get('Content-Type') || 'audio/mp4';
+      const finalExt = mimeType.includes('webm') ? 'webm' : 'm4a';
+      const filename = nameMatch ? nameMatch[1] : `${(info?.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${finalExt}`;
 
-      const total = contentLength || parseInt(audioRes.headers.get('Content-Length') || '0', 10);
-      const reader = audioRes.body.getReader();
+      const total = parseInt(res.headers.get('Content-Length') || '0', 10);
+      const reader = res.body.getReader();
       const chunks = [];
       let received = 0;
 
@@ -166,7 +163,7 @@ export default function SingleConverter({ prefillUrl, onClearPrefill }) {
       }
 
       setProgress(98);
-      const blob = new Blob(chunks, { type: mimeType || 'audio/mp4' });
+      const blob = new Blob(chunks, { type: mimeType });
 
       setResult({ blob, filename, ext: finalExt, size: blob.size });
       setStatus('done');

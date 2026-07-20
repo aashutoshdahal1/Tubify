@@ -1,4 +1,5 @@
 const { spawn } = require('child_process');
+const https = require('https');
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -180,16 +181,38 @@ async function convertAndDownload(req, res) {
 
     const ext = info.ext === 'webm' ? 'webm' : 'm4a';
     const mimeType = ext === 'webm' ? 'audio/webm' : 'audio/mp4';
+    const contentLength = info.filesize || info.filesize_approx;
 
-    res.json({
-      streamUrl,
-      ext,
-      mimeType,
-      contentLength: info.filesize || info.filesize_approx || null,
-      filename: `${safeTitle}.${ext}`,
+    // Proxy the stream through the Pi — googlevideo.com has no CORS headers
+    // so the browser can't fetch directly. Pi is residential so no bot block.
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.${ext}"`);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (contentLength) res.setHeader('Content-Length', contentLength);
+
+    await new Promise((resolve, reject) => {
+      const parsedUrl = new URL(streamUrl);
+      const options = {
+        hostname: parsedUrl.hostname,
+        path: parsedUrl.pathname + parsedUrl.search,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36',
+          'Referer': 'https://www.youtube.com/',
+        },
+      };
+      https.get(options, (upstream) => {
+        if (!contentLength) {
+          const cl = upstream.headers['content-length'];
+          if (cl) res.setHeader('Content-Length', cl);
+        }
+        upstream.pipe(res);
+        upstream.on('end', resolve);
+        upstream.on('error', reject);
+        req.on('close', () => upstream.destroy());
+      }).on('error', reject);
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (!res.headersSent) res.status(500).json({ error: err.message });
   }
 }
 

@@ -90,7 +90,6 @@ export default function BatchConverter() {
     const update = (patch) => setJobs((prev) => prev.map((j, i) => (i === index ? { ...j, ...patch } : j)));
     update({ status: 'converting', progress: 10 });
     try {
-      // Step 1: server resolves audio URL via yt-dlp
       const res = await fetch(`${API}/convert`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -100,16 +99,14 @@ export default function BatchConverter() {
         const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
         throw new Error(err.error || `HTTP ${res.status}`);
       }
-      const { streamUrl, ext, mimeType, contentLength, filename: serverFilename } = await res.json();
-      const finalExt = ext || 'm4a';
-      const filename = serverFilename || `audio.${finalExt}`;
       update({ progress: 30 });
-
-      // Step 2: browser fetches from YouTube CDN directly
-      const audioRes = await fetch(streamUrl);
-      if (!audioRes.ok) throw new Error(`Stream fetch failed: HTTP ${audioRes.status}`);
-      const total = contentLength || parseInt(audioRes.headers.get('Content-Length') || '0', 10);
-      const reader = audioRes.body.getReader();
+      const mimeType = res.headers.get('Content-Type') || 'audio/mp4';
+      const finalExt = mimeType.includes('webm') ? 'webm' : 'm4a';
+      const disposition = res.headers.get('Content-Disposition') || '';
+      const nameMatch = disposition.match(/filename="([^"]+)"/);
+      const filename = nameMatch ? nameMatch[1] : `audio.${finalExt}`;
+      const total = parseInt(res.headers.get('Content-Length') || '0', 10);
+      const reader = res.body.getReader();
       const chunks = [];
       let received = 0;
       while (true) {
@@ -119,7 +116,7 @@ export default function BatchConverter() {
         received += value.length;
         update({ progress: total > 0 ? 30 + Math.round((received / total) * 65) : Math.min(90, 30 + received / 50000) });
       }
-      const blob = new Blob(chunks, { type: mimeType || 'audio/mp4' });
+      const blob = new Blob(chunks, { type: mimeType });
       update({ status: 'done', progress: 100, result: { blob, filename, ext: finalExt, size: blob.size } });
       addToHistory({ url, format: finalExt, quality, filename, fileSize: blob.size });
     } catch (e) { update({ status: 'error', error: e.message }); }
