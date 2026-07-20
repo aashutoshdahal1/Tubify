@@ -1,4 +1,5 @@
 const { spawn } = require('child_process');
+const https = require('https');
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -199,15 +200,17 @@ async function convertAndDownload(req, res) {
     res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.${safeFormat}"`);
     res.setHeader('Access-Control-Allow-Origin', '*');
 
-    // Step 2: ffmpeg reads from the YouTube CDN URL, encodes, pipes to stdout → res
+    // Step 2: Node fetches the raw stream (with YouTube headers) and pipes into
+    // ffmpeg stdin — ffmpeg encodes and writes to stdout → response.
+    // ffmpeg can't fetch googlevideo.com directly (IP/header restrictions).
     const ffmpegArgs = [
       '-hide_banner', '-loglevel', 'error',
-      '-i', streamUrl,
-      '-vn',                      // no video
+      '-i', 'pipe:0',             // read raw audio from stdin
+      '-vn',
       '-acodec', codec,
-      '-q:a', safeQuality,        // VBR quality (ignored for lossless formats)
-      '-f', safeFormat === 'm4a' ? 'adts' : safeFormat,  // m4a needs adts container for streaming
-      'pipe:1',                   // output to stdout
+      '-q:a', safeQuality,
+      '-f', safeFormat === 'm4a' ? 'adts' : safeFormat,
+      'pipe:1',                   // write encoded audio to stdout
     ];
 
     await new Promise((resolve, reject) => {
@@ -215,9 +218,23 @@ async function convertAndDownload(req, res) {
       ff.stdout.pipe(res);
       let stderr = '';
       ff.stderr.on('data', (d) => (stderr += d.toString()));
-      ff.on('close', (code) => code === 0 ? resolve() : reject(new Error(stderr.slice(-300) || `ffmpeg exit ${code}`)));
+      ff.on('close', (code) => code === 0 ? resolve() : reject(new Error(stderr.slice(-400) || `ffmpeg exit ${code}`)));
       ff.on('error', (e) => reject(new Error(`ffmpeg not found: ${e.message}`)));
-      req.on('close', () => ff.kill('SIGTERM'));
+      req.on('close', () => { ff.kill('SIGTERM'); });
+
+      // Pipe YouTube CDN → ffmpeg stdin with proper headers
+      const parsed = new URL(streamUrl);
+      https.get({
+        hostname: parsed.hostname,
+        path: parsed.pathname + parsed.search,
+        headers: {
+          'User-Agent': 'com.google.android.youtube/17.36.4 (Linux; U; Android 12)',
+          'Referer': 'https://www.youtube.com/',
+        },
+      }, (upstream) => {
+        upstream.pipe(ff.stdin);
+        upstream.on('error', (e) => { ff.stdin.destroy(); reject(e); });
+      }).on('error', (e) => { ff.kill('SIGTERM'); reject(e); });
     });
   } catch (err) {
     if (!res.headersSent) res.status(500).json({ error: err.message });
