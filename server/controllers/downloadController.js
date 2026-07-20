@@ -1,5 +1,4 @@
 const { spawn } = require('child_process');
-const https = require('https');
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -181,60 +180,70 @@ async function convertAndDownload(req, res) {
   const codec = CODEC_MAP[safeFormat];
 
   try {
-    // Step 1: resolve stream URL + title via yt-dlp
+    // Get title via a quick --dump-single-json (skip-download, fast)
     const raw = await runYtDlp([
-      '--dump-single-json',
-      '--no-playlist',
-      '--no-warnings',
-      '-f', 'bestaudio/best',
-      url,
+      '--dump-single-json', '--no-playlist', '--no-warnings', '--skip-download', url,
     ]);
     const info = JSON.parse(raw);
-
     const videoTitle = title || info.title || 'audio';
     const safeTitle = videoTitle.replace(/[^\w\s\-]/g, '').trim().slice(0, 80) || 'audio';
-    const streamUrl = info.url;
-    if (!streamUrl) throw new Error('Could not resolve stream URL');
 
     res.setHeader('Content-Type', mimeType);
     res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.${safeFormat}"`);
     res.setHeader('Access-Control-Allow-Origin', '*');
 
-    // Step 2: Node fetches the raw stream (with YouTube headers) and pipes into
-    // ffmpeg stdin — ffmpeg encodes and writes to stdout → response.
-    // ffmpeg can't fetch googlevideo.com directly (IP/header restrictions).
+    // yt-dlp stdout → ffmpeg stdin → res
+    // Avoids IP-locked URL hand-off: yt-dlp streams raw audio bytes,
+    // ffmpeg reads from its stdin and encodes to stdout.
+    const ytdlpArgs = [
+      '--no-playlist', '--no-warnings',
+      '-f', 'bestaudio/best',
+      '-o', '-',       // raw download to stdout
+      '--no-part',
+      url,
+    ];
+
     const ffmpegArgs = [
       '-hide_banner', '-loglevel', 'error',
-      '-i', 'pipe:0',             // read raw audio from stdin
+      '-i', 'pipe:0',
       '-vn',
       '-acodec', codec,
       '-q:a', safeQuality,
       '-f', safeFormat === 'm4a' ? 'adts' : safeFormat,
-      'pipe:1',                   // write encoded audio to stdout
+      'pipe:1',
     ];
 
     await new Promise((resolve, reject) => {
+      const ytdlp = spawn('yt-dlp', ytdlpArgs);
       const ff = spawn('ffmpeg', ffmpegArgs);
-      ff.stdout.pipe(res);
-      let stderr = '';
-      ff.stderr.on('data', (d) => (stderr += d.toString()));
-      ff.on('close', (code) => code === 0 ? resolve() : reject(new Error(stderr.slice(-400) || `ffmpeg exit ${code}`)));
-      ff.on('error', (e) => reject(new Error(`ffmpeg not found: ${e.message}`)));
-      req.on('close', () => { ff.kill('SIGTERM'); });
 
-      // Pipe YouTube CDN → ffmpeg stdin with proper headers
-      const parsed = new URL(streamUrl);
-      https.get({
-        hostname: parsed.hostname,
-        path: parsed.pathname + parsed.search,
-        headers: {
-          'User-Agent': 'com.google.android.youtube/17.36.4 (Linux; U; Android 12)',
-          'Referer': 'https://www.youtube.com/',
-        },
-      }, (upstream) => {
-        upstream.pipe(ff.stdin);
-        upstream.on('error', (e) => { ff.stdin.destroy(); reject(e); });
-      }).on('error', (e) => { ff.kill('SIGTERM'); reject(e); });
+      // yt-dlp stdout → ffmpeg stdin
+      ytdlp.stdout.pipe(ff.stdin);
+      // ffmpeg stdout → HTTP response
+      ff.stdout.pipe(res);
+
+      let ytErr = '', ffErr = '';
+      ytdlp.stderr.on('data', (d) => (ytErr += d.toString()));
+      ff.stderr.on('data', (d) => (ffErr += d.toString()));
+
+      ytdlp.on('error', reject);
+      ff.on('error', (e) => reject(new Error(`ffmpeg not found: ${e.message}`)));
+
+      ytdlp.on('close', (code) => {
+        if (code !== 0) {
+          ff.kill('SIGTERM');
+          reject(new Error(ytErr.slice(-300) || `yt-dlp exit ${code}`));
+        }
+        // yt-dlp done — close ffmpeg stdin so it knows input is finished
+        ff.stdin.end();
+      });
+
+      ff.on('close', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(ffErr.slice(-300) || `ffmpeg exit ${code}`));
+      });
+
+      req.on('close', () => { ytdlp.kill('SIGTERM'); ff.kill('SIGTERM'); });
     });
   } catch (err) {
     if (!res.headersSent) res.status(500).json({ error: err.message });
