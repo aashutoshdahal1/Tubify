@@ -5,7 +5,7 @@ import ProgressBar from './ProgressBar.jsx';
 import VideoCard from './VideoCard.jsx';
 import { isYouTubeUrl, isPlaylistUrl, estimateSize, addToHistory, formatFileSize } from '../utils.js';
 
-const API = '/api/download';
+const API = (import.meta.env.VITE_API_URL || '/api/download').replace(/\/$/, '');
 
 // Formats that need ffmpeg — not available on serverless. Map to streamable equivalents.
 const FORMAT_REMAP = { mp3: 'm4a', flac: 'm4a', wav: 'm4a', ogg: 'webm' };

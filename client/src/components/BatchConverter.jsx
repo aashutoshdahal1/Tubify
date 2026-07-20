@@ -2,7 +2,7 @@ import { useState, useRef } from 'react';
 import FormatOptions from './FormatOptions.jsx';
 import { isYouTubeUrl, addToHistory, formatFileSize } from '../utils.js';
 
-const API = '/api/download';
+const API = (import.meta.env.VITE_API_URL || '/api/download').replace(/\/$/, '');
 
 const JOB_LABEL = {
   pending:    { text: 'Waiting',   cls: 'text-white/25' },

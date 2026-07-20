@@ -2,7 +2,7 @@ import { useState, useRef } from 'react';
 import FormatOptions from './FormatOptions.jsx';
 import { isYouTubeUrl, formatDuration, formatFileSize, addToHistory } from '../utils.js';
 
-const API = '/api/download';
+const API = (import.meta.env.VITE_API_URL || '/api/download').replace(/\/$/, '');
 
 const TRACK_STATE = {
   pending:     { icon: '○', cls: 'text-white/20' },
