@@ -1,4 +1,11 @@
-const youtubedl = require('youtube-dl-exec');
+const { create } = require('youtube-dl-exec');
+const path = require('path');
+
+const BINARY = process.env.VERCEL
+  ? path.join(process.cwd(), 'bin', 'yt-dlp')
+  : (process.env.YTDLP_PATH || 'yt-dlp');
+
+const youtubedl = create(BINARY);
 
 function extractVideoId(url) {
   const m = url.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([A-Za-z0-9_-]{11})/);

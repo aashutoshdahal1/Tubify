@@ -1,4 +1,13 @@
-const youtubedl = require('youtube-dl-exec');
+const { create } = require('youtube-dl-exec');
+const path = require('path');
+
+// On Vercel: bin/yt-dlp is the standalone Linux binary (downloaded in buildCommand).
+// Locally: fall back to system yt-dlp.
+const BINARY = process.env.VERCEL
+  ? path.join(process.cwd(), 'bin', 'yt-dlp')
+  : (process.env.YTDLP_PATH || 'yt-dlp');
+
+const youtubedl = create(BINARY);
 
 const QUALITY_FORMAT = {
   '0': 'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio',
@@ -7,9 +16,8 @@ const QUALITY_FORMAT = {
   '9': 'bestaudio[ext=m4a][abr<=100]/bestaudio[abr<=100]/bestaudio',
 };
 
-function extractVideoId(url) {
-  const m = url.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([A-Za-z0-9_-]{11})/);
-  return m ? m[1] : null;
+function isValidYouTubeUrl(url) {
+  return !!(url && (url.includes('youtube.com/') || url.includes('youtu.be/')));
 }
 
 module.exports = async function handler(req, res) {
@@ -28,12 +36,11 @@ module.exports = async function handler(req, res) {
   }
 
   const { url, quality = '0', title } = body;
-  if (!url || !extractVideoId(url)) {
+  if (!url || !isValidYouTubeUrl(url)) {
     return res.status(400).json({ error: 'Invalid or missing YouTube URL' });
   }
 
   try {
-    // Use yt-dlp to get the direct audio stream URL (no download, just URL extraction)
     const formatStr = QUALITY_FORMAT[String(quality)] || QUALITY_FORMAT['0'];
     const info = await youtubedl(url, {
       dumpSingleJson: true,
@@ -45,7 +52,6 @@ module.exports = async function handler(req, res) {
     const videoTitle = title || info.title || 'audio';
     const safeTitle = videoTitle.replace(/[^\w\s\-]/g, '').trim().slice(0, 80) || 'audio';
 
-    // Pick the requested format from formats list (or use info.url which is the resolved format)
     const streamUrl = info.url;
     if (!streamUrl) throw new Error('Could not resolve audio stream URL');
 
@@ -57,7 +63,6 @@ module.exports = async function handler(req, res) {
     res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.${ext}"`);
     if (contentLength) res.setHeader('Content-Length', contentLength);
 
-    // Proxy-stream the audio from YouTube's CDN to the client
     const upstream = await fetch(streamUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36',
@@ -67,10 +72,9 @@ module.exports = async function handler(req, res) {
 
     if (!upstream.ok) throw new Error(`Upstream HTTP ${upstream.status}`);
 
-    // If Content-Length wasn't set from yt-dlp, use upstream header
     if (!contentLength) {
-      const upstreamCL = upstream.headers.get('Content-Length');
-      if (upstreamCL) res.setHeader('Content-Length', upstreamCL);
+      const cl = upstream.headers.get('Content-Length');
+      if (cl) res.setHeader('Content-Length', cl);
     }
 
     const reader = upstream.body.getReader();
