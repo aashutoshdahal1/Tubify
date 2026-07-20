@@ -1,27 +1,41 @@
-const ytdl = require('@distube/ytdl-core');
+const youtubedl = require('youtube-dl-exec');
+
+function extractVideoId(url) {
+  const m = url.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : null;
+}
+
+function isValidYouTubeUrl(url) {
+  return !!(url && (url.includes('youtube.com/') || url.includes('youtu.be/')));
+}
 
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   if (req.method === 'OPTIONS') { res.status(200).end(); return; }
 
   const { url } = req.query;
-  if (!url || !ytdl.validateURL(url)) {
+  if (!url || !isValidYouTubeUrl(url)) {
     return res.status(400).json({ error: 'Invalid or missing YouTube URL' });
   }
 
   try {
-    const info = await ytdl.getInfo(url);
-    const d = info.videoDetails;
-    const isPlaylist = url.includes('?list=') || url.includes('&list=') || url.includes('/playlist');
+    const info = await youtubedl(url, {
+      dumpSingleJson: true,
+      noCheckCertificates: true,
+      noWarnings: true,
+      skipDownload: true,
+    });
+
+    const videoId = extractVideoId(url) || info.id;
+    const isPlaylist = !!(url.includes('?list=') || url.includes('&list='));
 
     res.json({
-      id: d.videoId,
-      title: d.title,
-      uploader: d.author?.name || '',
-      duration: parseInt(d.lengthSeconds, 10),
-      thumbnail: d.thumbnails?.slice(-1)[0]?.url || '',
-      viewCount: d.viewCount,
-      uploadDate: d.uploadDate,
+      id: videoId,
+      title: info.title || '',
+      uploader: info.uploader || info.channel || '',
+      duration: info.duration || 0,
+      thumbnail: info.thumbnail || `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+      viewCount: info.view_count,
       isPlaylist,
     });
   } catch (err) {

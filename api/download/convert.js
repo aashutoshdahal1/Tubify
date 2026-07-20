@@ -1,16 +1,16 @@
-const ytdl = require('@distube/ytdl-core');
+const youtubedl = require('youtube-dl-exec');
 
-// Quality index → ytdl audioBitrate preference
-const QUALITY_BITRATE = { '0': 320, '3': 192, '5': 128, '9': 96 };
-
-// Format → mime type
-const MIME_MAP = {
-  mp3: 'audio/mpeg',
-  m4a: 'audio/mp4',
-  ogg: 'audio/ogg',
-  webm: 'audio/webm',
-  // flac and wav require transcoding — not feasible without ffmpeg on serverless
+const QUALITY_FORMAT = {
+  '0': 'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio',
+  '3': 'bestaudio[ext=m4a][abr<=200]/bestaudio[abr<=200]/bestaudio',
+  '5': 'bestaudio[ext=m4a][abr<=130]/bestaudio[abr<=130]/bestaudio',
+  '9': 'bestaudio[ext=m4a][abr<=100]/bestaudio[abr<=100]/bestaudio',
 };
+
+function extractVideoId(url) {
+  const m = url.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : null;
+}
 
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -20,7 +20,6 @@ module.exports = async function handler(req, res) {
 
   let body = req.body;
   if (!body) {
-    // Parse body manually if needed
     body = await new Promise((resolve) => {
       let data = '';
       req.on('data', (c) => (data += c));
@@ -28,64 +27,61 @@ module.exports = async function handler(req, res) {
     });
   }
 
-  const { url, quality = '0', title, artist } = body;
-
-  if (!url || !ytdl.validateURL(url)) {
+  const { url, quality = '0', title } = body;
+  if (!url || !extractVideoId(url)) {
     return res.status(400).json({ error: 'Invalid or missing YouTube URL' });
   }
 
-  // On Vercel serverless, we stream audio as m4a/webm directly — no ffmpeg available.
-  // The browser receives the audio stream and downloads it.
-  const targetBitrate = QUALITY_BITRATE[String(quality)] || 320;
-
   try {
-    const info = await ytdl.getInfo(url);
-    const videoTitle = title || info.videoDetails.title;
-    const safeTitle = videoTitle.replace(/[^\w\s\-]/g, '').trim().slice(0, 80) || 'audio';
-
-    // Pick the best audio-only format
-    const formats = ytdl.filterFormats(info.formats, 'audioonly');
-
-    // Sort by bitrate descending, prefer m4a then webm
-    formats.sort((a, b) => {
-      const aBitrate = a.audioBitrate || 0;
-      const bBitrate = b.audioBitrate || 0;
-      if (bBitrate !== aBitrate) return bBitrate - aBitrate;
-      // prefer m4a
-      if (a.container === 'm4a' && b.container !== 'm4a') return -1;
-      if (b.container === 'm4a' && a.container !== 'm4a') return 1;
-      return 0;
+    // Use yt-dlp to get the direct audio stream URL (no download, just URL extraction)
+    const formatStr = QUALITY_FORMAT[String(quality)] || QUALITY_FORMAT['0'];
+    const info = await youtubedl(url, {
+      dumpSingleJson: true,
+      noCheckCertificates: true,
+      noWarnings: true,
+      format: formatStr,
     });
 
-    // Pick closest to target bitrate without going over (prefer higher)
-    let chosen = formats[0];
-    for (const f of formats) {
-      const br = f.audioBitrate || 0;
-      if (br <= targetBitrate && (!chosen || br > (chosen.audioBitrate || 0))) {
-        chosen = f;
-      }
-    }
-    if (!chosen) chosen = formats[0];
+    const videoTitle = title || info.title || 'audio';
+    const safeTitle = videoTitle.replace(/[^\w\s\-]/g, '').trim().slice(0, 80) || 'audio';
 
-    const ext = chosen.container === 'mp4' ? 'm4a' : (chosen.container || 'webm');
-    const mimeType = MIME_MAP[ext] || 'audio/webm';
+    // Pick the requested format from formats list (or use info.url which is the resolved format)
+    const streamUrl = info.url;
+    if (!streamUrl) throw new Error('Could not resolve audio stream URL');
+
+    const ext = info.ext === 'webm' ? 'webm' : 'm4a';
+    const mimeType = ext === 'webm' ? 'audio/webm' : 'audio/mp4';
+    const contentLength = info.filesize || info.filesize_approx;
 
     res.setHeader('Content-Type', mimeType);
     res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.${ext}"`);
-    if (chosen.contentLength) {
-      res.setHeader('Content-Length', chosen.contentLength);
+    if (contentLength) res.setHeader('Content-Length', contentLength);
+
+    // Proxy-stream the audio from YouTube's CDN to the client
+    const upstream = await fetch(streamUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36',
+        'Referer': 'https://www.youtube.com/',
+      },
+    });
+
+    if (!upstream.ok) throw new Error(`Upstream HTTP ${upstream.status}`);
+
+    // If Content-Length wasn't set from yt-dlp, use upstream header
+    if (!contentLength) {
+      const upstreamCL = upstream.headers.get('Content-Length');
+      if (upstreamCL) res.setHeader('Content-Length', upstreamCL);
     }
 
-    const stream = ytdl.downloadFromInfo(info, { format: chosen });
-    stream.on('error', (err) => {
-      console.error('Stream error:', err.message);
-      if (!res.headersSent) res.status(500).end();
-      else res.end();
-    });
-    stream.pipe(res);
-  } catch (err) {
-    if (!res.headersSent) {
-      res.status(500).json({ error: err.message });
+    const reader = upstream.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      res.write(value);
     }
+    res.end();
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ error: err.message });
+    else res.end();
   }
 };
