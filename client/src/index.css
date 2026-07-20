@@ -1,0 +1,322 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Raw CSS vars so custom tokens work everywhere ── */
+:root {
+  --surface-950: #0a0a0f;
+  --surface-900: #0f0f1a;
+  --surface-800: #16162a;
+  --surface-700: #1e1e35;
+  --surface-600: #252542;
+  --surface-500: #2e2e50;
+  --brand-500:   #a855f7;
+  --brand-600:   #9333ea;
+  --pink-500:    #ec4899;
+}
+
+@layer base {
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+
+  body {
+    background-color: var(--surface-950);
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -20%, rgba(168,85,247,0.12) 0%, transparent 60%),
+      radial-gradient(ellipse 60% 40% at 80% 80%, rgba(236,72,153,0.06) 0%, transparent 50%);
+    color: white;
+    font-family: 'Inter', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    min-height: 100vh;
+  }
+
+  ::selection {
+    background: rgba(168, 85, 247, 0.4);
+    color: white;
+  }
+
+  input, textarea, select {
+    font-family: 'Inter', system-ui, sans-serif;
+  }
+}
+
+@layer components {
+
+  /* ── Glass cards ── */
+  .glass-card {
+    background-color: var(--surface-800);
+    border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 1rem;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.06);
+    backdrop-filter: blur(12px);
+  }
+
+  .glass-card-sm {
+    background-color: var(--surface-700);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 0.75rem;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.05);
+    backdrop-filter: blur(8px);
+  }
+
+  /* ── Brand gradient button ── */
+  .btn-brand {
+    position: relative;
+    overflow: hidden;
+    font-weight: 600;
+    color: white;
+    border-radius: 0.75rem;
+    padding: 0.75rem 1.5rem;
+    font-size: 0.875rem;
+    transition: all 0.2s;
+    background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%);
+    box-shadow: 0 4px 20px rgba(168,85,247,0.35);
+    cursor: pointer;
+    border: none;
+  }
+  .btn-brand:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .btn-brand:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .btn-brand::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity 0.2s;
+    background: linear-gradient(135deg, #b975f8 0%, #f060a8 100%);
+  }
+  .btn-brand:hover:not(:disabled)::before { opacity: 1; }
+  .btn-brand > * { position: relative; z-index: 1; }
+
+  /* ── Ghost button ── */
+  .btn-ghost {
+    font-weight: 500;
+    font-size: 0.875rem;
+    border-radius: 0.75rem;
+    padding: 0.625rem 1rem;
+    transition: all 0.2s;
+    border: 1px solid rgba(255,255,255,0.08);
+    color: rgba(255,255,255,0.7);
+    background: transparent;
+    cursor: pointer;
+  }
+  .btn-ghost:hover:not(:disabled) {
+    color: white;
+    border-color: rgba(255,255,255,0.2);
+    background: rgba(255,255,255,0.05);
+  }
+  .btn-ghost:active:not(:disabled) { transform: scale(0.97); }
+  .btn-ghost:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* ── Input base ── */
+  .input-base {
+    width: 100%;
+    background-color: var(--surface-700);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 0.75rem;
+    padding: 0.75rem 1rem;
+    font-size: 0.875rem;
+    color: white;
+    transition: all 0.2s;
+    outline: none;
+  }
+  .input-base::placeholder { color: rgba(255,255,255,0.25); }
+  .input-base:focus {
+    border-color: rgba(168,85,247,0.6);
+    box-shadow: 0 0 0 3px rgba(168,85,247,0.12);
+  }
+
+  /* ── Badge ── */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.125rem 0.5rem;
+    border-radius: 0.375rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  /* ── Tab button ── */
+  .tab-btn {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: all 0.2s;
+    color: rgba(255,255,255,0.4);
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+  .tab-btn:hover { color: rgba(255,255,255,0.7); }
+  .tab-btn.active { color: white; }
+  .tab-btn.active::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, #a855f7, #ec4899);
+  }
+
+  /* ── Format pill ── */
+  .format-pill {
+    padding: 0.375rem 0.75rem;
+    border-radius: 0.5rem;
+    font-size: 0.75rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-weight: 600;
+    border: 1px solid;
+    transition: all 0.15s;
+    cursor: pointer;
+    user-select: none;
+  }
+  .format-pill.selected {
+    background: linear-gradient(135deg, #a855f7, #ec4899);
+    border-color: transparent;
+    color: white;
+    box-shadow: 0 0 15px rgba(168,85,247,0.15);
+  }
+  .format-pill:not(.selected) {
+    background-color: var(--surface-700);
+    border-color: rgba(255,255,255,0.08);
+    color: rgba(255,255,255,0.5);
+  }
+  .format-pill:not(.selected):hover {
+    color: rgba(255,255,255,0.8);
+    border-color: rgba(255,255,255,0.2);
+  }
+
+  /* ── Progress track / fill ── */
+  .progress-track {
+    width: 100%;
+    background: rgba(255,255,255,0.06);
+    border-radius: 9999px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    border-radius: 9999px;
+    transition: width 0.3s ease-out;
+    background: linear-gradient(90deg, #a855f7, #ec4899);
+    box-shadow: 0 0 10px rgba(168,85,247,0.5);
+  }
+
+  /* ── Track list item ── */
+  .track-item {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    border-radius: 0.75rem;
+    border: 1px solid;
+    transition: all 0.15s;
+  }
+  .track-item.checked {
+    background-color: var(--surface-700);
+    border-color: rgba(255,255,255,0.07);
+  }
+  .track-item:not(.checked) {
+    background: transparent;
+    border-color: transparent;
+    opacity: 0.4;
+  }
+
+  /* ── Skeleton shimmer ── */
+  .skeleton {
+    border-radius: 0.5rem;
+    background: linear-gradient(90deg,
+      rgba(255,255,255,0.04) 0%,
+      rgba(255,255,255,0.08) 50%,
+      rgba(255,255,255,0.04) 100%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.5s linear infinite;
+  }
+
+  /* ── Result card ── */
+  .result-card {
+    border-radius: 1rem;
+    border: 1px solid rgba(52,211,153,0.2);
+    overflow: hidden;
+    background: linear-gradient(135deg, rgba(16,185,129,0.08) 0%, rgba(5,150,105,0.05) 100%);
+  }
+
+  /* ── Error card ── */
+  .error-card {
+    border-radius: 0.75rem;
+    border: 1px solid rgba(239,68,68,0.2);
+    padding: 1rem;
+    background: linear-gradient(135deg, rgba(239,68,68,0.08) 0%, rgba(185,28,28,0.05) 100%);
+  }
+}
+
+@layer utilities {
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .scrollbar-hide::-webkit-scrollbar { display: none; }
+
+  .text-gradient {
+    background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  .text-gradient-soft {
+    background: linear-gradient(135deg, #c084fc 0%, #f472b6 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  .animate-fade-up {
+    animation: fadeUp 0.4s ease-out both;
+  }
+}
+
+/* ── Keyframes (outside @layer so they're always available) ── */
+@keyframes shimmer {
+  0%   { background-position: -200% 0; }
+  100% { background-position:  200% 0; }
+}
+
+@keyframes fadeUp {
+  0%   { opacity: 0; transform: translateY(12px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.5; }
+}
+
+/* ── Custom scrollbar ── */
+.custom-scroll::-webkit-scrollbar        { width: 4px; }
+.custom-scroll::-webkit-scrollbar-track  { background: transparent; }
+.custom-scroll::-webkit-scrollbar-thumb  { background: rgba(168,85,247,0.3); border-radius: 2px; }
+.custom-scroll::-webkit-scrollbar-thumb:hover { background: rgba(168,85,247,0.5); }
+
+/* ── Tailwind's animate-pulse-slow helper ── */
+.animate-pulse-slow {
+  animation: pulse 3s cubic-bezier(0.4,0,0.6,1) infinite;
+}
+
+/* ── iOS safe areas ── */
+@supports (padding-bottom: env(safe-area-inset-bottom)) {
+  .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+}
