@@ -1,8 +1,5 @@
-import { useState, useRef } from 'react';
 import FormatOptions from './FormatOptions.jsx';
-import { isYouTubeUrl, formatDuration, formatFileSize, addToHistory } from '../utils.js';
-
-const API = (import.meta.env.VITE_API_URL || '/api/download').replace(/\/$/, '');
+import { formatDuration } from '../utils.js';
 
 const TRACK_STATE = {
   pending:     { icon: '○', cls: 'text-white/20' },
@@ -15,8 +12,6 @@ function TrackItem({ track, checked, status, progress, result, onToggle, convert
   const ts = TRACK_STATE[status] || TRACK_STATE.pending;
   return (
     <div className={`track-item ${checked ? 'checked' : ''}`}>
-      {/* Checkbox */}
-      {/* Checkbox — wrapped in 44×44 touch target */}
       <button
         onClick={() => !converting && onToggle()}
         disabled={converting}
@@ -37,12 +32,10 @@ function TrackItem({ track, checked, status, progress, result, onToggle, convert
         </div>
       </button>
 
-      {/* Thumbnail */}
       {track.thumbnail && (
         <img src={track.thumbnail} alt="" className="w-11 h-8 object-cover rounded-lg flex-shrink-0" />
       )}
 
-      {/* Info + progress */}
       <div className="flex-1 min-w-0">
         <p className="text-sm truncate font-medium">{track.title}</p>
         {track.uploader && <p className="text-xs text-white/35 mt-0.5">{track.uploader}</p>}
@@ -53,12 +46,10 @@ function TrackItem({ track, checked, status, progress, result, onToggle, convert
         )}
       </div>
 
-      {/* Duration — hidden on mobile to save space */}
       {track.duration && status === 'pending' && (
         <span className="hidden sm:inline text-[11px] font-mono text-white/20 flex-shrink-0">{formatDuration(track.duration)}</span>
       )}
 
-      {/* Status indicator */}
       <div className={`text-sm flex-shrink-0 ${ts.cls}`}>
         {status === 'downloading' ? (
           <svg className="animate-spin" width="14" height="14" viewBox="0 0 14 14" fill="none">
@@ -67,7 +58,6 @@ function TrackItem({ track, checked, status, progress, result, onToggle, convert
         ) : ts.icon}
       </div>
 
-      {/* Download button */}
       {result && (
         <button
           onClick={onDownload}
@@ -84,110 +74,21 @@ function TrackItem({ track, checked, status, progress, result, onToggle, convert
   );
 }
 
-export default function PlaylistConverter() {
-  const [url, setUrl] = useState('');
-  const [tracks, setTracks] = useState([]);
-  const [selected, setSelected] = useState(new Set());
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState('');
-  const [format, setFormat] = useState('mp3');
-  const [quality, setQuality] = useState('0');
-  const [trackStatus, setTrackStatus] = useState({});
-  const [trackProgress, setTrackProgress] = useState({});
-  const [trackResult, setTrackResult] = useState({});
-  const [converting, setConverting] = useState(false);
-  const [done, setDone] = useState(false);
-  const abortRef = useRef(null);
-
-  async function fetchPlaylist() {
-    if (!url || !isYouTubeUrl(url)) { setLoadError('Please enter a valid YouTube playlist URL'); return; }
-    setLoadError(''); setTracks([]); setSelected(new Set()); setTrackStatus({}); setTrackProgress({}); setTrackResult({}); setDone(false);
-    setLoading(true);
-    try {
-      const res = await fetch(`${API}/playlist-info?url=${encodeURIComponent(url)}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to fetch playlist');
-      setTracks(data.tracks);
-      setSelected(new Set(data.tracks.map((_, i) => i)));
-      const st = {};
-      data.tracks.forEach((_, i) => (st[i] = 'pending'));
-      setTrackStatus(st);
-    } catch (e) { setLoadError(e.message); }
-    finally { setLoading(false); }
-  }
-
+export default function PlaylistConverter({
+  url, setUrl,
+  tracks, selected, setSelected,
+  loading, loadError,
+  format, setFormat, quality, setQuality,
+  trackStatus, trackProgress, trackResult,
+  converting, done, setDone,
+  onFetchPlaylist, onConvert, onAbort, onReset, onDownloadFile,
+}) {
   function toggleTrack(i) {
     setSelected((prev) => { const n = new Set(prev); n.has(i) ? n.delete(i) : n.add(i); return n; });
   }
 
-  async function handleConvert() {
-    const selectedTracks = tracks.filter((_, i) => selected.has(i));
-    if (!selectedTracks.length) return;
-    setConverting(true); setDone(false);
-    abortRef.current = { aborted: false };
-
-    for (let si = 0; si < selectedTracks.length; si++) {
-      if (abortRef.current.aborted) break;
-      const track = selectedTracks[si];
-      const origIdx = tracks.indexOf(track);
-
-      setTrackStatus((s) => ({ ...s, [origIdx]: 'downloading' }));
-      setTrackProgress((p) => ({ ...p, [origIdx]: 0 }));
-
-      try {
-        const res = await fetch(`${API}/convert`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: track.url, format, quality }),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-          throw new Error(err.error || `HTTP ${res.status}`);
-        }
-        const mimeType = res.headers.get('Content-Type') || 'audio/mpeg';
-        const disposition = res.headers.get('Content-Disposition') || '';
-        const nameMatch = disposition.match(/filename="([^"]+)"/);
-        const filename = nameMatch ? nameMatch[1] : `${(track.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${format}`;
-        const finalExt = filename.split('.').pop() || format;
-        const total = parseInt(res.headers.get('Content-Length') || '0', 10);
-        const reader = res.body.getReader();
-        const chunks = [];
-        let received = 0;
-
-        setTrackProgress((p) => ({ ...p, [origIdx]: 10 }));
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          chunks.push(value);
-          received += value.length;
-          const pct = total > 0 ? 10 + Math.round((received / total) * 88) : Math.min(90, received / 50000);
-          setTrackProgress((p) => ({ ...p, [origIdx]: pct }));
-        }
-
-        const blob = new Blob(chunks, { type: mimeType });
-
-        setTrackStatus((s) => ({ ...s, [origIdx]: 'done' }));
-        setTrackProgress((p) => ({ ...p, [origIdx]: 100 }));
-        setTrackResult((r) => ({ ...r, [origIdx]: { blob, filename, ext: finalExt, size: blob.size } }));
-        addToHistory({ url: track.url, title: track.title, uploader: track.uploader, thumbnail: track.thumbnail, format: finalExt, quality, filename, fileSize: blob.size });
-      } catch (e) {
-        setTrackStatus((s) => ({ ...s, [origIdx]: 'error' }));
-      }
-    }
-
-    setDone(true);
-    setConverting(false);
-  }
-
-  function downloadFile(r) {
-    const objectUrl = URL.createObjectURL(r.blob);
-    const a = document.createElement('a'); a.href = objectUrl; a.download = r.filename; a.click();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
-  }
-
   function downloadAll() {
-    Object.values(trackResult).filter(Boolean).forEach((r, i) => setTimeout(() => downloadFile(r), i * 300));
+    Object.values(trackResult).filter(Boolean).forEach((r, i) => setTimeout(() => onDownloadFile(r), i * 300));
   }
 
   const doneCount = Object.values(trackStatus).filter((s) => s === 'done').length;
@@ -204,10 +105,10 @@ export default function PlaylistConverter() {
             placeholder="https://www.youtube.com/playlist?list=…"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && fetchPlaylist()}
+            onKeyDown={(e) => e.key === 'Enter' && onFetchPlaylist(url)}
             className="input-base flex-1"
           />
-          <button onClick={fetchPlaylist} disabled={!url || loading}
+          <button onClick={() => onFetchPlaylist(url)} disabled={!url || loading}
             className="btn-brand px-4 flex items-center gap-2 flex-shrink-0 whitespace-nowrap">
             {loading ? (
               <svg className="animate-spin" width="14" height="14" viewBox="0 0 14 14" fill="none">
@@ -263,7 +164,7 @@ export default function PlaylistConverter() {
                   result={trackResult[i]}
                   onToggle={() => toggleTrack(i)}
                   converting={converting}
-                  onDownload={() => downloadFile(trackResult[i])}
+                  onDownload={() => onDownloadFile(trackResult[i])}
                 />
               ))}
             </div>
@@ -272,7 +173,7 @@ export default function PlaylistConverter() {
           {/* Convert button */}
           {!done ? (
             <button
-              onClick={converting ? () => { if (abortRef.current) abortRef.current.aborted = true; setConverting(false); } : handleConvert}
+              onClick={converting ? onAbort : onConvert}
               disabled={!converting && !selected.size}
               className={converting
                 ? 'w-full py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 btn-ghost border-red-500/20 text-red-400 hover:border-red-500/40'
@@ -304,7 +205,7 @@ export default function PlaylistConverter() {
                 </div>
                 <p className="text-sm font-semibold text-emerald-400">{doneCount} tracks ready</p>
               </div>
-              <button onClick={() => { setDone(false); setTracks([]); setUrl(''); }}
+              <button onClick={onReset}
                 className="text-xs text-white/30 hover:text-white/60 transition-colors">New playlist</button>
             </div>
           )}

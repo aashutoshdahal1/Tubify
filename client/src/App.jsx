@@ -1,4 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { isYouTubeUrl, addToHistory } from './utils.js';
+
+const API = (import.meta.env.VITE_API_URL || '/api/download').replace(/\/$/, '');
 import Logo from './components/Logo.jsx';
 import SingleConverter from './components/SingleConverter.jsx';
 import PlaylistConverter from './components/PlaylistConverter.jsx';
@@ -44,6 +47,118 @@ export default function App() {
   const [tab, setTab] = useState('Single');
   const [prefillUrl, setPrefillUrl] = useState('');
 
+  // Playlist job state lives here so it survives tab switches
+  const [plUrl, setPlUrl] = useState('');
+  const [plTracks, setPlTracks] = useState([]);
+  const [plSelected, setPlSelected] = useState(new Set());
+  const [plLoading, setPlLoading] = useState(false);
+  const [plLoadError, setPlLoadError] = useState('');
+  const [plFormat, setPlFormat] = useState('mp3');
+  const [plQuality, setPlQuality] = useState('0');
+  const [plTrackStatus, setPlTrackStatus] = useState({});
+  const [plTrackProgress, setPlTrackProgress] = useState({});
+  const [plTrackResult, setPlTrackResult] = useState({});
+  const [plConverting, setPlConverting] = useState(false);
+  const [plDone, setPlDone] = useState(false);
+  const plAbortRef = useRef(null);
+
+  async function plFetchPlaylist(url) {
+    if (!url || !isYouTubeUrl(url)) { setPlLoadError('Please enter a valid YouTube playlist URL'); return; }
+    setPlLoadError(''); setPlTracks([]); setPlSelected(new Set()); setPlTrackStatus({}); setPlTrackProgress({}); setPlTrackResult({}); setPlDone(false);
+    setPlLoading(true);
+    try {
+      const res = await fetch(`${API}/playlist-info?url=${encodeURIComponent(url)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to fetch playlist');
+      setPlTracks(data.tracks);
+      setPlSelected(new Set(data.tracks.map((_, i) => i)));
+      const st = {};
+      data.tracks.forEach((_, i) => (st[i] = 'pending'));
+      setPlTrackStatus(st);
+    } catch (e) { setPlLoadError(e.message); }
+    finally { setPlLoading(false); }
+  }
+
+  async function plHandleConvert() {
+    const selectedTracks = plTracks.filter((_, i) => plSelected.has(i));
+    if (!selectedTracks.length) return;
+    setPlConverting(true); setPlDone(false);
+    plAbortRef.current = { aborted: false };
+
+    for (let si = 0; si < selectedTracks.length; si++) {
+      if (plAbortRef.current.aborted) break;
+      const track = selectedTracks[si];
+      const origIdx = plTracks.indexOf(track);
+
+      setPlTrackStatus((s) => ({ ...s, [origIdx]: 'downloading' }));
+      setPlTrackProgress((p) => ({ ...p, [origIdx]: 0 }));
+
+      try {
+        const res = await fetch(`${API}/convert`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: track.url, format: plFormat, quality: plQuality }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+          throw new Error(err.error || `HTTP ${res.status}`);
+        }
+        const mimeType = res.headers.get('Content-Type') || 'audio/mpeg';
+        const disposition = res.headers.get('Content-Disposition') || '';
+        const nameMatch = disposition.match(/filename="([^"]+)"/);
+        const filename = nameMatch ? nameMatch[1] : `${(track.title || 'audio').replace(/[^\w\s-]/g, '').trim()}.${plFormat}`;
+        const finalExt = filename.split('.').pop() || plFormat;
+        const total = parseInt(res.headers.get('Content-Length') || '0', 10);
+        const reader = res.body.getReader();
+        const chunks = [];
+        let received = 0;
+
+        setPlTrackProgress((p) => ({ ...p, [origIdx]: 10 }));
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          received += value.length;
+          const pct = total > 0 ? 10 + Math.round((received / total) * 88) : Math.min(90, received / 50000);
+          setPlTrackProgress((p) => ({ ...p, [origIdx]: pct }));
+        }
+
+        const blob = new Blob(chunks, { type: mimeType });
+        setPlTrackStatus((s) => ({ ...s, [origIdx]: 'done' }));
+        setPlTrackProgress((p) => ({ ...p, [origIdx]: 100 }));
+        setPlTrackResult((r) => ({ ...r, [origIdx]: { blob, filename, ext: finalExt, size: blob.size } }));
+        addToHistory({ url: track.url, title: track.title, uploader: track.uploader, thumbnail: track.thumbnail, format: finalExt, quality: plQuality, filename, fileSize: blob.size });
+      } catch (e) {
+        setPlTrackStatus((s) => ({ ...s, [origIdx]: 'error' }));
+      }
+    }
+
+    setPlDone(true);
+    setPlConverting(false);
+  }
+
+  const plProps = {
+    url: plUrl, setUrl: setPlUrl,
+    tracks: plTracks, setTracks: setPlTracks,
+    selected: plSelected, setSelected: setPlSelected,
+    loading: plLoading, loadError: plLoadError,
+    format: plFormat, setFormat: setPlFormat,
+    quality: plQuality, setQuality: setPlQuality,
+    trackStatus: plTrackStatus, trackProgress: plTrackProgress, trackResult: plTrackResult,
+    converting: plConverting, done: plDone, setDone: setPlDone,
+    abortRef: plAbortRef,
+    onFetchPlaylist: plFetchPlaylist,
+    onConvert: plHandleConvert,
+    onAbort: () => { if (plAbortRef.current) plAbortRef.current.aborted = true; setPlConverting(false); },
+    onReset: () => { setPlDone(false); setPlTracks([]); setPlUrl(''); },
+    onDownloadFile: (r) => {
+      const objectUrl = URL.createObjectURL(r.blob);
+      const a = document.createElement('a'); a.href = objectUrl; a.download = r.filename; a.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+    },
+  };
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const u = params.get('url');
@@ -86,6 +201,9 @@ export default function App() {
                 className={`tab-btn ${tab === t.id ? 'active' : ''}`}>
                 <span className="opacity-80">{t.icon}</span>
                 {t.label}
+                {t.id === 'Playlist' && plConverting && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse flex-shrink-0" />
+                )}
               </button>
             ))}
           </div>
@@ -111,7 +229,7 @@ export default function App() {
       <main className="flex-1 py-5 sm:py-8 px-4 sm:px-5 pb-24 sm:pb-8">
         <div className="max-w-2xl mx-auto animate-fade-up">
           <div style={{ display: tab === 'Single'   ? 'block' : 'none' }}><SingleConverter prefillUrl={prefillUrl} onClearPrefill={() => setPrefillUrl('')} /></div>
-          <div style={{ display: tab === 'Playlist' ? 'block' : 'none' }}><PlaylistConverter /></div>
+          <div style={{ display: tab === 'Playlist' ? 'block' : 'none' }}><PlaylistConverter {...plProps} /></div>
           <div style={{ display: tab === 'Batch'    ? 'block' : 'none' }}><BatchConverter /></div>
           <div style={{ display: tab === 'Search'   ? 'block' : 'none' }}><SearchPanel onImport={handleSearchImport} /></div>
           <div style={{ display: tab === 'History'  ? 'block' : 'none' }}><History active={tab === 'History'} /></div>
@@ -148,8 +266,11 @@ export default function App() {
                 className="flex-1 flex flex-col items-center justify-center gap-1 py-2.5 transition-colors"
                 style={{ minHeight: 56 }}
               >
-                <span style={{ color: active ? '#a855f7' : 'rgba(255,255,255,0.35)' }}>
+                <span className="relative" style={{ color: active ? '#a855f7' : 'rgba(255,255,255,0.35)' }}>
                   {t.icon}
+                  {t.id === 'Playlist' && plConverting && (
+                    <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />
+                  )}
                 </span>
                 <span className="text-[10px] font-medium leading-none"
                   style={{ color: active ? '#a855f7' : 'rgba(255,255,255,0.35)' }}>
