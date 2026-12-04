@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { getHistory, clearHistory, formatFileSize, formatDuration } from '../utils.js';
 
 function timeAgo(ts) {
@@ -84,8 +84,10 @@ function HistoryItem({ item }) {
   );
 }
 
-export default function History() {
+export default function History({ active }) {
   const [history, setHistory] = useState(() => getHistory());
+
+  useEffect(() => { if (active) setHistory(getHistory()); }, [active]);
 
   function handleClear() {
     if (confirm('Clear all download history?')) { clearHistory(); setHistory([]); }

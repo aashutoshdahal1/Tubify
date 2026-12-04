@@ -110,11 +110,11 @@ export default function App() {
       {/* pb-24 on mobile leaves room above the bottom nav bar */}
       <main className="flex-1 py-5 sm:py-8 px-4 sm:px-5 pb-24 sm:pb-8">
         <div className="max-w-2xl mx-auto animate-fade-up">
-          {tab === 'Single'   && <SingleConverter prefillUrl={prefillUrl} onClearPrefill={() => setPrefillUrl('')} />}
-          {tab === 'Playlist' && <PlaylistConverter />}
-          {tab === 'Batch'    && <BatchConverter />}
-          {tab === 'Search'   && <SearchPanel onImport={handleSearchImport} />}
-          {tab === 'History'  && <History />}
+          <div style={{ display: tab === 'Single'   ? 'block' : 'none' }}><SingleConverter prefillUrl={prefillUrl} onClearPrefill={() => setPrefillUrl('')} /></div>
+          <div style={{ display: tab === 'Playlist' ? 'block' : 'none' }}><PlaylistConverter /></div>
+          <div style={{ display: tab === 'Batch'    ? 'block' : 'none' }}><BatchConverter /></div>
+          <div style={{ display: tab === 'Search'   ? 'block' : 'none' }}><SearchPanel onImport={handleSearchImport} /></div>
+          <div style={{ display: tab === 'History'  ? 'block' : 'none' }}><History active={tab === 'History'} /></div>
         </div>
       </main>
 
