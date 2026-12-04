@@ -250,6 +250,7 @@ export default function App() {
             <div className="text-xs text-white/20 text-center sm:text-right space-y-0.5">
               <p>Files auto-deleted after 10 minutes · For personal use only</p>
               <p>Respect copyright laws · Designed &amp; built by <span className="text-white/40 font-medium">Aashutosh Dahal</span></p>
+              <p className="text-white/10 font-mono">v{__APP_VERSION__}</p>
             </div>
           </div>
         </div>
