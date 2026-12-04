@@ -60,7 +60,8 @@ function TrackItem({ track, checked, status, progress, result, onToggle, convert
 
       {result && (
         <button
-          onClick={onDownload}
+          type="button"
+          onClick={(e) => { e.preventDefault(); e.stopPropagation(); onDownload(); }}
           className="rounded-lg flex items-center justify-center bg-emerald-500/10 text-emerald-400
                      hover:bg-emerald-500/20 transition-colors flex-shrink-0"
           style={{ minWidth: 36, minHeight: 36 }}

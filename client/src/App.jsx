@@ -154,7 +154,13 @@ export default function App() {
     onReset: () => { setPlDone(false); setPlTracks([]); setPlUrl(''); },
     onDownloadFile: (r) => {
       const objectUrl = URL.createObjectURL(r.blob);
-      const a = document.createElement('a'); a.href = objectUrl; a.download = r.filename; a.click();
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = r.filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
     },
   };
